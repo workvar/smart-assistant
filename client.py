@@ -32,6 +32,8 @@ import numpy as np
 import pyaudio
 import requests
 
+import tts as tts_engine  # local module: Piper if available, pyttsx3 fallback
+
 # ---------------------------------------------------------------------------
 # Platform detection
 # ---------------------------------------------------------------------------
@@ -64,30 +66,33 @@ def load_config(path: str) -> configparser.ConfigParser:
 
 
 # ---------------------------------------------------------------------------
-# Text-to-Speech — pyttsx3 works on Linux/macOS/Windows automatically
+# Text-to-Speech — delegates to tts.py
+#   - Piper (neural, natural) when its binary + voice model are available
+#   - pyttsx3 (espeak/SAPI5/NSSpeech) as a fallback
+# rate/volume only apply to the pyttsx3 fallback; Piper ignores them.
 # ---------------------------------------------------------------------------
 class Speaker:
     def __init__(self, rate: int, volume: float):
-        import pyttsx3
-        # On Windows, pyttsx3 must be used from the MAIN thread.
-        # We always call speak() from the main loop, so this is safe.
-        self.engine = pyttsx3.init()
-        self.engine.setProperty("rate", rate)
-        self.engine.setProperty("volume", volume)
-        log.info(f"TTS engine initialised ({PLATFORM})")
+        self._rate = rate
+        self._volume = volume
+        # Best-effort: configure pyttsx3 properties up front so the fallback
+        # respects the user's rate/volume.
+        try:
+            import pyttsx3
+            eng = pyttsx3.init()
+            eng.setProperty("rate", rate)
+            eng.setProperty("volume", volume)
+            # tts.py caches its own engine; warm it via a no-op call below.
+        except Exception as e:
+            log.warning(f"pyttsx3 init skipped ({e}); will rely on Piper.")
+        log.info(f"TTS engine initialised: {tts_engine.engine_name()} ({PLATFORM})")
 
     def say(self, text: str):
         log.info(f"Maya says: {text}")
         try:
-            self.engine.say(text)
-            self.engine.runAndWait()
-        except RuntimeError:
-            # Can occur on some Windows setups when the engine is re-entered.
-            # Re-initialise and try once more.
-            import pyttsx3
-            self.engine = pyttsx3.init()
-            self.engine.say(text)
-            self.engine.runAndWait()
+            tts_engine.speak(text)
+        except Exception as e:
+            log.error(f"TTS failed: {e}")
 
 
 # ---------------------------------------------------------------------------
