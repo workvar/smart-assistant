@@ -33,6 +33,7 @@ import pyaudio
 import requests
 
 import tts as tts_engine  # local module: Piper if available, pyttsx3 fallback
+from audio_stream import MicrophoneStream
 
 # ---------------------------------------------------------------------------
 # Platform detection
@@ -314,23 +315,21 @@ def list_audio_devices():
 
 
 def open_audio_stream(pa: pyaudio.PyAudio, sample_rate: int, channels: int,
-                      chunk_size: int, device_index: int) -> pyaudio.Stream:
-    """Open a PyAudio input stream, falling back to default if device_index = -1."""
-    kwargs = dict(
-        rate=sample_rate,
-        channels=channels,
-        format=pyaudio.paInt16,
-        input=True,
-        frames_per_buffer=chunk_size,
-    )
+                      chunk_size: int, device_index: int) -> MicrophoneStream:
+    """Open a microphone stream, auto-resampling if the device can't do `sample_rate`."""
     if device_index >= 0:
-        kwargs["input_device_index"] = device_index
         log.info(f"Using audio device index {device_index}")
     else:
         log.info("Using system default audio input device")
 
     try:
-        return pa.open(**kwargs)
+        return MicrophoneStream(
+            pa=pa,
+            target_rate=sample_rate,
+            channels=channels,
+            chunk_size=chunk_size,
+            device_index=device_index,
+        )
     except OSError as e:
         log.error(
             f"Could not open audio device (index={device_index}): {e}\n"
