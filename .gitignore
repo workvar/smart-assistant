@@ -1,0 +1,39 @@
+# ---------- Python ----------
+venv/
+.venv/
+env/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# ---------- Environments / secrets ----------
+.env
+.env.*
+!.env.example
+*.local
+
+# ---------- Editors / IDEs ----------
+.vscode/
+.idea/
+*.swp
+
+# ---------- OS junk ----------
+.DS_Store
+Thumbs.db
+
+# ---------- Logs / runtime ----------
+*.log
+logs/
+*.pid
+
+# ---------- Tests / coverage ----------
+.pytest_cache/
+.coverage
+.mypy_cache/
+.ruff_cache/
+
+# ---------- Project-specific ----------
+# Per-machine config; ship config.example.ini instead
+config.ini
