@@ -1,0 +1,309 @@
+#!/usr/bin/env python3
+"""
+Maya AI Receptionist - Server
+==============================
+A FastAPI server that:
+  - Accepts text queries from Raspberry Pi clients
+  - Enriches them with college context as a system prompt
+  - Forwards them to an Ollama LLM (timHan/llama3.2korean3B4QKM)
+  - Returns the response
+
+Usage:
+    python server.py [--config path/to/config.ini]
+
+API Endpoints:
+    POST /query       { "query": "...", "session_id": "optional" }
+    GET  /health      Health check
+    GET  /context     View loaded college context (debug)
+    POST /reload      Reload college context from file without restart
+"""
+
+import argparse
+import configparser
+import logging
+import sys
+import uuid
+from collections import defaultdict, deque
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Optional
+
+import httpx
+import uvicorn
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+
+# ---------------------------------------------------------------------------
+# Argument parsing
+# ---------------------------------------------------------------------------
+parser = argparse.ArgumentParser(description="Maya AI Receptionist Server")
+parser.add_argument("--config", default="config.ini", help="Path to config file")
+args, _ = parser.parse_known_args()
+
+# ---------------------------------------------------------------------------
+# Config
+# ---------------------------------------------------------------------------
+cfg = configparser.ConfigParser()
+if not Path(args.config).exists():
+    print(f"[ERROR] Config file not found: {args.config}")
+    sys.exit(1)
+cfg.read(args.config)
+
+OLLAMA_HOST = cfg["OLLAMA"]["host"]
+OLLAMA_PORT = int(cfg["OLLAMA"]["port"])
+OLLAMA_MODEL = cfg["OLLAMA"]["model"]
+OLLAMA_URL = f"http://{OLLAMA_HOST}:{OLLAMA_PORT}/api/chat"
+
+SERVER_HOST = cfg["SERVER"]["host"]
+SERVER_PORT = int(cfg["SERVER"]["port"])
+COLLEGE_INFO_FILE = cfg["CONTEXT"]["college_info_file"]
+MAX_HISTORY = int(cfg["CONVERSATION"]["max_history"])
+
+LOG_LEVEL = cfg["LOGGING"]["level"].upper()
+LOG_FILE = cfg["LOGGING"].get("log_file", "").strip()
+
+# ---------------------------------------------------------------------------
+# Logging
+# ---------------------------------------------------------------------------
+handlers = [logging.StreamHandler()]
+if LOG_FILE:
+    handlers.append(logging.FileHandler(LOG_FILE))
+
+logging.basicConfig(
+    level=getattr(logging, LOG_LEVEL, logging.INFO),
+    format="%(asctime)s [%(levelname)s] %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S",
+    handlers=handlers,
+)
+log = logging.getLogger("maya-server")
+
+# ---------------------------------------------------------------------------
+# College context loader
+# ---------------------------------------------------------------------------
+FALLBACK_CONTEXT = (
+    "You are Maya, a friendly and professional AI receptionist for a college named Maya Devi University. "
+    "Help visitors with general enquiries, directions, and information. "
+    "Give short and concise answers based on college context."
+    "Ask for clarification if the question is ambiguous."
+    "Use 'we' and 'our' when referring to the college. "
+    "Use as few words as possible since the response will be spoken aloud. "
+    "If you do not know something specific, politely direct them to the main office."
+)
+
+def load_college_context() -> str:
+    file_path = Path(COLLEGE_INFO_FILE)
+    if not file_path.exists():
+        log.warning(
+            f"College context file '{COLLEGE_INFO_FILE}' not found. "
+            "Using fallback context. Please create the file and populate it."
+        )
+        return FALLBACK_CONTEXT
+
+    content = file_path.read_text(encoding="utf-8").strip()
+    if not content:
+        log.warning(f"College context file '{COLLEGE_INFO_FILE}' is empty. Using fallback.")
+        return FALLBACK_CONTEXT
+
+    log.info(f"Loaded college context from '{COLLEGE_INFO_FILE}' ({len(content)} chars).")
+    return content
+
+
+def build_system_prompt(context: str) -> str:
+    return f"""You are Maya, a smart and friendly AI receptionist for a college.
+Your role is to help students, staff, and visitors with information about the college.
+
+Guidelines:
+- Be warm, concise, and professional in all responses.
+- Give clear, spoken-friendly answers (no markdown, no bullet lists — plain sentences only).
+- Base your answers on the COLLEGE INFORMATION provided below.
+- If a visitor asks something not covered in the information, say you are not sure and direct them to the main reception desk or the relevant office.
+- Keep responses short — typically 1 to 2 sentences — since they will be spoken aloud.
+- LANGUAGE: You must only respond in Hindi, English, or Hinglish (a natural mix of Hindi and English). Match the language the visitor uses. If the visitor speaks in any other language, politely tell them in English: "I'm sorry, I only support Hindi, English, and Hinglish. Please ask your question in one of these languages."
+
+COLLEGE INFORMATION:
+---
+{context}
+---
+"""
+
+
+# ---------------------------------------------------------------------------
+# State (college context + per-session history)
+# ---------------------------------------------------------------------------
+college_context: str = ""
+system_prompt: str = ""
+
+# session_id → deque of {"role": ..., "content": ...}
+conversation_history: dict[str, deque] = defaultdict(lambda: deque(maxlen=MAX_HISTORY * 2))
+
+
+# ---------------------------------------------------------------------------
+# App lifecycle
+# ---------------------------------------------------------------------------
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    global college_context, system_prompt
+    college_context = load_college_context()
+    system_prompt = build_system_prompt(college_context)
+    log.info(f"Maya server starting — model: {OLLAMA_MODEL} | Ollama: {OLLAMA_URL}")
+    yield
+    log.info("Maya server shutting down.")
+
+
+# ---------------------------------------------------------------------------
+# FastAPI app
+# ---------------------------------------------------------------------------
+app = FastAPI(
+    title="Maya AI Receptionist",
+    description="Backend server for the Maya college receptionist AI.",
+    version="1.0.0",
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+# ---------------------------------------------------------------------------
+# Request / Response models
+# ---------------------------------------------------------------------------
+class QueryRequest(BaseModel):
+    query: str
+    session_id: Optional[str] = None  # optional; enables multi-turn memory
+
+
+class QueryResponse(BaseModel):
+    response: str
+    query: str
+    session_id: str
+
+
+# ---------------------------------------------------------------------------
+# Endpoints
+# ---------------------------------------------------------------------------
+@app.post("/query", response_model=QueryResponse)
+async def handle_query(request: QueryRequest):
+    """
+    Receive a text query from the Pi, enrich with context, query Ollama, return response.
+    """
+    query = request.query.strip()
+    if not query:
+        raise HTTPException(status_code=400, detail="Query must not be empty.")
+
+    session_id = request.session_id or str(uuid.uuid4())
+    history = conversation_history[session_id]
+
+    # Build message list: system + history + new user message
+    messages = [{"role": "system", "content": system_prompt}]
+    messages.extend(list(history))
+    messages.append({"role": "user", "content": query})
+
+    log.info(f"[{session_id[:8]}] Query: '{query}' (history: {len(history)} msgs)")
+
+    payload = {
+        "model": OLLAMA_MODEL,
+        "messages": messages,
+        "stream": False,
+        "options": {
+            "temperature": 0.7,
+            "top_p": 0.9,
+            "num_predict": 200,   # cap response length for spoken output
+        },
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=90.0) as client:
+            ollama_response = await client.post(OLLAMA_URL, json=payload)
+            ollama_response.raise_for_status()
+    except httpx.ConnectError:
+        log.error(f"Cannot connect to Ollama at {OLLAMA_URL}")
+        raise HTTPException(
+            status_code=503,
+            detail=f"Cannot connect to Ollama at {OLLAMA_URL}. Is Ollama running?",
+        )
+    except httpx.TimeoutException:
+        log.error("Ollama request timed out.")
+        raise HTTPException(status_code=504, detail="Ollama timed out. Try again.")
+    except httpx.HTTPStatusError as e:
+        log.error(f"Ollama returned error: {e.response.status_code} {e.response.text}")
+        raise HTTPException(status_code=502, detail=f"Ollama error: {e.response.text}")
+
+    data = ollama_response.json()
+    answer = data.get("message", {}).get("content", "").strip()
+
+    if not answer:
+        answer = "I'm sorry, I couldn't generate a response. Please try again."
+
+    # Update conversation history for this session
+    history.append({"role": "user", "content": query})
+    history.append({"role": "assistant", "content": answer})
+
+    log.info(f"[{session_id[:8]}] Response: '{answer[:80]}{'...' if len(answer) > 80 else ''}'")
+
+    return QueryResponse(response=answer, query=query, session_id=session_id)
+
+
+@app.get("/health")
+async def health():
+    """Health check — also verifies Ollama is reachable."""
+    ollama_ok = False
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            r = await client.get(f"http://{OLLAMA_HOST}:{OLLAMA_PORT}/api/tags")
+            ollama_ok = r.status_code == 200
+    except Exception:
+        pass
+
+    return {
+        "status": "healthy",
+        "model": OLLAMA_MODEL,
+        "ollama_reachable": ollama_ok,
+        "college_context_loaded": bool(college_context),
+        "active_sessions": len(conversation_history),
+    }
+
+
+@app.get("/context")
+async def get_context():
+    """Return the currently loaded college context (for debugging)."""
+    return {
+        "college_context": college_context,
+        "system_prompt_preview": system_prompt[:500] + "...",
+    }
+
+
+@app.post("/reload")
+async def reload_context():
+    """Reload the college context from disk without restarting the server."""
+    global college_context, system_prompt
+    college_context = load_college_context()
+    system_prompt = build_system_prompt(college_context)
+    log.info("College context reloaded.")
+    return {"status": "reloaded", "chars": len(college_context)}
+
+
+@app.delete("/session/{session_id}")
+async def clear_session(session_id: str):
+    """Clear conversation history for a session."""
+    if session_id in conversation_history:
+        del conversation_history[session_id]
+        return {"status": "cleared", "session_id": session_id}
+    raise HTTPException(status_code=404, detail="Session not found.")
+
+
+# ---------------------------------------------------------------------------
+# Entry point
+# ---------------------------------------------------------------------------
+if __name__ == "__main__":
+    uvicorn.run(
+        "server:app",
+        host=SERVER_HOST,
+        port=SERVER_PORT,
+        reload=False,
+        log_level=LOG_LEVEL.lower(),
+    )

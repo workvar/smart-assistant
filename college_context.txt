@@ -1,0 +1,184 @@
+# RAG Document: Maya Devi University (maya.edu.in)
+**Source Domain:** https://maya.edu.in and subdomains
+**Document Type:** Retrieval-Augmented Generation (RAG) Knowledge Base
+**Last Updated:** April 2026
+**Coverage:** Main site, admission.maya.edu.in, pwp.maya.edu.in, s-voc.maya.edu.in
+
+---
+
+1. ENTITY DEFINITION (STRICT)
+
+Entity: Maya Devi University
+Type: Private University
+Location: Selaqui, Dehradun, Uttarakhand, India
+Established: 2010 (University status: 2024)
+Campus Size: 15 acres
+
+Aliases:
+•	MDU Dehradun
+•	Maya Group of Institutes (legacy name)
+
+⸻
+
+2. CORE FACTS (ATOMIC — NO FLUFF)
+•	NAAC Grade: A+
+•	Approved by: UGC, AICTE, PCI, BCI
+•	Total Courses: about 150 to 195
+•	Streams: about 17
+•	Alumni: 11,000 plus
+
+⸻
+
+3. PROGRAM STRUCTURE (NORMALIZED)
+
+LEVEL → PROGRAM → SPECIALIZATION
+
+Undergraduate Programs
+•	B Tech
+•	CSE
+•	CSE (AI & ML)
+•	CSE (Cyber Security)
+•	ECE
+•	ECE (Robotics & AI)
+•	Mechanical
+•	Civil
+•	Mechatronics
+•	BCA
+•	Core
+•	AI/ML
+•	Data Science
+•	Cyber Security
+•	Full Stack
+•	BBA
+•	B Com
+•	BSc
+•	Agriculture
+•	Biotechnology
+•	Microbiology
+•	B Pharm
+•	BSc Nursing
+•	BA LLB
+•	BBA LLB
+
+PG Programs
+•	MBA
+•	Marketing
+•	Finance
+•	Human Resource
+•	Operations
+•	MCA
+•	Core
+•	Artificial Intelligence and Machine Learning
+•	Data Science
+•	Full Stack
+•	MSC in Agriculture
+•	Masters in Pharma
+•	LLM
+
+⸻
+
+Diploma / Vocational
+•	Diploma in Pharmacy
+•	GNM
+•	BVoc (22 programs)
+
+⸻
+
+Doctorate
+•	Ph.D (multi-discipline)
+
+_____
+
+4. Fees
+Program | Min | Max | Unit
+B.Tech | 80,000 | 2,36,000 | per year
+MBA | — | 3,25,000 | per year
+B.Sc Agriculture | 80,000 | •	| per semester
+PG General | 50,000 | 3,25,000 | per year
+
+_____
+
+5. ADMISSION LOGIC
+
+Accepted exam results for admission
+Program Type | Exams
+Engineering | JEE Main, UKSEE
+UG General | CUET
+MBA | CAT, MAT, CMAT
+PG Tech | GATE
+Internal | MDU Entrance
+
+Basic Eligibility Criteria
+•	B.Tech → 10+2 PCM, ≥50%
+•	MBA → Graduate + entrance score
+•	Others → program-specific
+
+_____
+
+6. PLACEMENTS (NORMALIZED METRICS)
+•	Highest Package: 43.6 LPA
+•	Average Package: 5.6 – 7.5 LPA
+•	Recruiters: 550+
+
+_____
+
+Recruiter Categories
+•	Tech: Amazon, TCS, Infosys, Wipro, Cognizant
+•	Finance: Axis Bank, HDFC, American Express
+•	Core: Tata Motors, Mahindra
+•	Hospitality: Taj, Hilton
+
+_____
+
+7. INFRASTRUCTURE (REDUCED TO RETRIEVAL KEYS)
+
+Academic
+•	Smart classrooms
+•	Advanced labs
+•	IBM ICE (AI, Cloud, Cyber Security)
+
+Campus Facilities
+•	Library (Wi-Fi)
+•	Hostel (single/double/triple)
+•	Food court
+•	Transport
+•	ATM
+
+Sustainability
+•	Solar (200 KVA)
+•	Bio-gas plant
+
+Sports
+•	Gym
+•	Basketball court
+
+_____
+
+8. SPECIAL SYSTEMS (IMPORTANT FOR DIFFERENT QUERIES)
+
+PWP (Working Professionals)
+•	Live + recorded lectures
+•	Weekend classes
+•	Virtual labs
+
+S-Voc
+•	B.Voc (22 courses)
+•	Skill-based certificates
+
+_____
+
+9. SCHOLARSHIPS (CATEGORIZED)
+•	Merit-based
+•	Sports-based
+•	Category-based (SC/ST/OBC)
+•	Financial need
+•	Entrance performance
+•	University awards
+
+_____
+
+10. CONTACT (STRUCTURED)
+•	Website: maya.edu.in
+•	Admission Portal: admission.maya.edu.in
+•	Phone: 0135-2698602
+•	Email: info@maya.edu.in
