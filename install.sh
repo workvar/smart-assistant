@@ -63,18 +63,27 @@ pip install --upgrade pip wheel
 echo ""
 echo "[3/5] Installing Python packages..."
 
-# On ARM Linux (Pi) we install tflite-runtime instead of onnxruntime for openWakeWord
-if [ "$OS" = "Linux" ] && [[ "$ARCH" == arm* || "$ARCH" == aarch* ]]; then
-    echo "ARM Linux detected — installing tflite-runtime for openWakeWord..."
+# Detect Python version. On Python 3.13+ tflite-runtime has no wheel,
+# so we install openwakeword with --no-deps and use the ONNX backend.
+PYVER="$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
+echo "Python version: $PYVER"
+
+PY_MAJOR="${PYVER%.*}"
+PY_MINOR="${PYVER#*.}"
+
+if [ "$PY_MAJOR" -ge 3 ] && [ "$PY_MINOR" -ge 13 ]; then
+    echo "Python >=3.13 — installing openwakeword without tflite-runtime (ONNX backend)..."
+    pip install openwakeword==0.6.0 --no-deps
     pip install -r requirements.txt
-    # tflite-runtime wheel for ARM
-    pip install tflite-runtime==2.14.0 || {
-        echo "tflite-runtime pip install failed — trying alternative wheel..."
-        pip install "https://github.com/google-coral/pycoral/releases/download/v2.0.0/tflite_runtime-2.5.0.post1-cp39-cp39-linux_aarch64.whl" || \
-        echo "WARNING: tflite-runtime not installed. Set inference_framework = onnx in config.ini as a fallback."
-    }
+elif [ "$OS" = "Linux" ] && [[ "$ARCH" == arm* || "$ARCH" == aarch* ]]; then
+    echo "ARM Linux on Python <=3.12 — installing tflite-runtime for openWakeWord..."
+    pip install openwakeword==0.6.0
+    pip install -r requirements.txt
+    pip install tflite-runtime==2.14.0 || \
+        echo "WARNING: tflite-runtime install failed. Set inference_framework=onnx in config.ini."
 else
-    echo "x86/macOS detected — using onnxruntime for openWakeWord..."
+    echo "x86/macOS — using onnxruntime for openWakeWord..."
+    pip install openwakeword==0.6.0
     pip install -r requirements.txt
 fi
 
