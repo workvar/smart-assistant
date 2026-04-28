@@ -1,0 +1,67 @@
+# ---------- Python ----------
+venv/
+.venv/
+env/
+ENV/
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg
+*.egg-info/
+.eggs/
+build/
+dist/
+pip-wheel-metadata/
+.installed.cfg
+
+# ---------- Environments / secrets ----------
+.env
+.env.*
+!.env.example
+*.local
+
+# ---------- Editors / IDEs ----------
+.vscode/
+.idea/
+*.swp
+*.swo
+*.iml
+
+# ---------- OS junk ----------
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---------- Logs / runtime ----------
+*.log
+logs/
+*.pid
+
+# ---------- Tests / coverage ----------
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.mypy_cache/
+.ruff_cache/
+
+# ---------- Jupyter ----------
+.ipynb_checkpoints/
+
+# ---------- Project-specific ----------
+# Whisper / openwakeword model caches downloaded at runtime
+*.bin
+models/
+.cache/
+
+# Large training / sample audio (keep small ones if needed)
+wake_word_samples/
+
+# Piper TTS voice models (downloaded by createVirtualEnv.sh)
+voices/
+
+# Per-device config (paths, device indices, etc). Ship config.example.ini instead.
+config.ini
+config.local.ini
