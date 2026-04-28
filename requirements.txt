@@ -1,0 +1,48 @@
+# ============================================================
+# Maya AI Receptionist - Client Dependencies
+# ============================================================
+# PLATFORM-SPECIFIC INSTALLATION NOTES:
+#
+# Linux / Raspberry Pi:
+#   sudo apt install portaudio19-dev espeak espeak-ng libespeak-ng-dev ffmpeg
+#   pip install -r requirements.txt
+#
+# macOS:
+#   brew install portaudio ffmpeg
+#   pip install -r requirements.txt
+#
+# Windows:
+#   Option A (recommended): install.bat handles everything automatically
+#   Option B (manual):
+#     pip install pipwin
+#     pipwin install pyaudio
+#     pip install -r requirements.txt --ignore-requires-python
+#   Note: PyAudio on Windows requires a pre-built binary.
+#         pipwin fetches it automatically.
+# ============================================================
+
+# Audio I/O (requires portaudio system library — see notes above)
+PyAudio==0.2.14
+
+# Wake word detection
+openwakeword==0.6.0
+
+# ONNX runtime (used by openWakeWord on macOS / Windows / x86 Linux)
+onnxruntime==1.17.1
+
+# tflite runtime (used by openWakeWord on Raspberry Pi / ARM Linux)
+# Uncomment the line below ONLY on ARM Linux (Pi). It is NOT available on
+# macOS or Windows via pip — the onnx backend is used there instead.
+# tflite-runtime==2.14.0
+
+# Offline speech-to-text
+faster-whisper==1.0.3
+
+# Offline text-to-speech (auto-selects SAPI5/Win, NSSpeech/Mac, espeak/Linux)
+pyttsx3==2.90
+
+# HTTP client for Maya server
+requests==2.31.0
+
+# Numerical processing
+numpy==1.26.4

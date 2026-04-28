@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Maya AI Receptionist — macOS Auto-Start (launchd)
+  ==================================================
+  1. Edit WorkingDirectory and ProgramArguments below to match your actual path.
+  2. Copy to your LaunchAgents folder:
+       cp maya-client.plist ~/Library/LaunchAgents/
+  3. Load it:
+       launchctl load ~/Library/LaunchAgents/maya-client.plist
+  4. To stop:
+       launchctl unload ~/Library/LaunchAgents/maya-client.plist
+  5. View logs:
+       tail -f /tmp/maya-client.log
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.maya.receptionist.client</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <!-- Update this path to where you installed Maya -->
+        <string>/Users/YOURUSERNAME/maya-receptionist/raspberry-pi/venv/bin/python</string>
+        <string>/Users/YOURUSERNAME/maya-receptionist/raspberry-pi/client.py</string>
+        <string>--config</string>
+        <string>/Users/YOURUSERNAME/maya-receptionist/raspberry-pi/config.ini</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <!-- Update this path too -->
+    <string>/Users/YOURUSERNAME/maya-receptionist/raspberry-pi</string>
+
+    <!-- Start at login -->
+    <key>RunAtLoad</key>
+    <true/>
+
+    <!-- Restart automatically if it crashes -->
+    <key>KeepAlive</key>
+    <true/>
+
+    <!-- Log output -->
+    <key>StandardOutPath</key>
+    <string>/tmp/maya-client.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>/tmp/maya-client-error.log</string>
+
+    <!-- Grant microphone access (macOS 12+) -->
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin</string>
+    </dict>
+</dict>
+</plist>
