@@ -34,6 +34,17 @@ if %PYVER% GEQ 313 (
 
 pip install -r requirements.txt
 
+echo Downloading openwakeword preprocessor models (ONNX)...
+python -c "import openwakeword.utils as u; u.download_models()"
+
+echo Downloading Piper voice (en_US-amy-medium)...
+if not exist voices mkdir voices
+set VOICE_BASE=https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/medium
+if not exist voices\en_US-amy-medium.onnx ^
+    curl -L -o voices\en_US-amy-medium.onnx %VOICE_BASE%/en_US-amy-medium.onnx
+if not exist voices\en_US-amy-medium.onnx.json ^
+    curl -L -o voices\en_US-amy-medium.onnx.json %VOICE_BASE%/en_US-amy-medium.onnx.json
+
 echo.
 echo Done. Activate with:  %VENV_DIR%\Scripts\activate.bat
 endlocal

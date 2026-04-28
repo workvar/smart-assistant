@@ -28,7 +28,10 @@ scikit-learn>=1,<2
 # Offline speech-to-text (>=1.1.0 allows av 13/14 which has cp313 wheels)
 faster-whisper>=1.1.0
 
-# Offline text-to-speech (SAPI5 / NSSpeech / espeak)
+# Offline text-to-speech
+# Piper = neural, natural sounding (preferred)
+# pyttsx3 = espeak fallback
+piper-tts>=1.2.0
 pyttsx3>=2.90
 
 # HTTP client

@@ -31,5 +31,17 @@ fi
 
 pip install -r requirements.txt
 
+echo "Downloading openwakeword preprocessor models (ONNX)..."
+python -c "import openwakeword.utils as u; u.download_models()" || \
+    echo "WARNING: model download failed — run it manually after activating the venv."
+
+echo "Downloading Piper voice (en_US-amy-medium)..."
+mkdir -p voices
+VOICE_BASE="https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/medium"
+[ -f voices/en_US-amy-medium.onnx ] || \
+    curl -L -o voices/en_US-amy-medium.onnx "$VOICE_BASE/en_US-amy-medium.onnx"
+[ -f voices/en_US-amy-medium.onnx.json ] || \
+    curl -L -o voices/en_US-amy-medium.onnx.json "$VOICE_BASE/en_US-amy-medium.onnx.json"
+
 echo
 echo "Done. Activate with:  source $VENV_DIR/bin/activate"
