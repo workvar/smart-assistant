@@ -18,7 +18,9 @@
 PyAudio>=0.2.14
 
 # ONNX runtime (wake-word + general inference)
-onnxruntime>=1.20.0
+# >=1.17 keeps Python 3.9 (macOS) working; >=1.20 needed for Python 3.13 (Pi).
+# pip will resolve to the highest version available for your Python.
+onnxruntime>=1.17,<2
 
 # openwakeword runtime deps (installed manually because we skip its metadata)
 tqdm>=4.0,<5.0
