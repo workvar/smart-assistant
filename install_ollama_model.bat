@@ -1,42 +1,33 @@
 @echo off
-REM Pull the Ollama model defined in config.ini ([OLLAMA] model = ...).
+REM ============================================================
+REM Pull the Ollama model defined in config.ini ([OLLAMA] model)
+REM ============================================================
 setlocal enabledelayedexpansion
-
 cd /d "%~dp0"
 
 set DEFAULT_MODEL=timHan/llama3.2korean3B4QKM
-set MODEL=
+set MODEL=%DEFAULT_MODEL%
 
+REM Parse config.ini with Python (avoids fragile batch INI parsing).
 if exist config.ini (
-    set IN_SECTION=0
-    for /f "usebackq tokens=* delims=" %%L in ("config.ini") do (
-        set "LINE=%%L"
-        if /I "!LINE!"=="[OLLAMA]" set IN_SECTION=1 & goto :continue
-        echo !LINE! | findstr /B "[" >nul && set IN_SECTION=0
-        if !IN_SECTION!==1 (
-            for /f "tokens=1,* delims==" %%A in ("!LINE!") do (
-                set "KEY=%%A"
-                set "VAL=%%B"
-                set "KEY=!KEY: =!"
-                if /I "!KEY!"=="model" (
-                    for /f "tokens=* delims= " %%V in ("!VAL!") do set "MODEL=%%V"
-                )
-            )
-        )
-        :continue
+    where python >nul 2>&1
+    if not errorlevel 1 (
+        for /f "usebackq tokens=*" %%M in (`python -c "import configparser,sys;c=configparser.ConfigParser();c.read('config.ini');print(c.get('OLLAMA','model',fallback='%DEFAULT_MODEL%').strip())"`) do set MODEL=%%M
     )
 )
 
-if "!MODEL!"=="" set MODEL=%DEFAULT_MODEL%
-
-where ollama >nul 2>nul
+where ollama >nul 2>&1
 if errorlevel 1 (
-    echo ollama CLI not found. Install from https://ollama.com first.
+    echo ERROR: ollama CLI not found. Install from https://ollama.com first.
     exit /b 1
 )
 
 echo Pulling Ollama model: !MODEL!
 ollama pull !MODEL!
+if errorlevel 1 (
+    echo ERROR: ollama pull failed.
+    exit /b 1
+)
 
 echo.
 echo Done. Verify with:  ollama list

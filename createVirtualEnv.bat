@@ -1,8 +1,10 @@
 @echo off
-REM Create the Maya server venv and install dependencies (Windows).
+REM ============================================================
+REM Create the Maya server venv and install dependencies (Windows)
+REM ============================================================
 setlocal
-
 cd /d "%~dp0"
+
 set VENV_DIR=venv
 
 if exist %VENV_DIR% (
@@ -18,9 +20,13 @@ if errorlevel 1 (
 )
 
 call %VENV_DIR%\Scripts\activate.bat
+python -m pip install --upgrade pip wheel setuptools
 
-python -m pip install --upgrade pip wheel
 pip install -r requirements.txt
+if errorlevel 1 (
+    echo ERROR: requirements install failed.
+    exit /b 1
+)
 
 echo.
 echo Done. Activate with:  %VENV_DIR%\Scripts\activate.bat
