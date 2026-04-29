@@ -1,15 +1,13 @@
 @echo off
 REM ============================================================
-REM Maya AI Receptionist - Client Installer (Windows)
+REM Maya AI Receptionist - Client Installer (Windows / Server)
 REM ============================================================
-REM Requires: Python 3.10+ installed and on PATH
+REM Requires: Python 3.10 - 3.13 on PATH
 REM           https://www.python.org/downloads/windows/
-REM
-REM Run this file by double-clicking it, or from a terminal:
-REM   install.bat
 REM ============================================================
 
 setlocal enabledelayedexpansion
+cd /d "%~dp0"
 
 echo ============================================
 echo   Maya AI Receptionist -- Windows Setup
@@ -20,76 +18,86 @@ REM --- Check Python ---
 where python >nul 2>&1
 if errorlevel 1 (
     echo ERROR: Python not found on PATH.
-    echo Please install Python 3.10+ from https://www.python.org/downloads/
-    echo Make sure to tick "Add Python to PATH" during installation.
-    pause
+    echo Install from https://www.python.org/downloads/ and tick "Add Python to PATH".
     exit /b 1
 )
 
-for /f "tokens=2 delims= " %%v in ('python --version 2^>^&1') do set PYVER=%%v
-echo Python version: %PYVER%
+for /f "tokens=*" %%v in ('python -c "import sys;print(sys.version_info.major*100+sys.version_info.minor)"') do set PYVER=%%v
+for /f "tokens=*" %%v in ('python --version') do echo %%v
 
-REM --- Create virtual environment ---
+REM --- Check curl (Win10 1803+ / Server 2019+ ship with it) ---
+where curl >nul 2>&1
+if errorlevel 1 (
+    echo ERROR: curl.exe not found. Install curl or upgrade to Server 2019+.
+    exit /b 1
+)
+
+REM --- [1/5] venv ---
 echo.
-echo [1/4] Creating Python virtual environment...
+echo [1/5] Creating Python virtual environment...
+if exist venv rmdir /s /q venv
 python -m venv venv
-if errorlevel 1 (
-    echo ERROR: Could not create virtual environment.
-    pause
-    exit /b 1
-)
+if errorlevel 1 ( echo ERROR: venv creation failed. & exit /b 1 )
 call venv\Scripts\activate.bat
-python -m pip install --upgrade pip wheel
+python -m pip install --upgrade pip wheel setuptools
 
-REM --- Install pipwin for PyAudio binary ---
+REM --- [2/5] PyAudio ---
 echo.
-echo [2/4] Installing PyAudio (requires pre-built binary on Windows)...
-pip install pipwin
-pipwin install pyaudio
+echo [2/5] Installing PyAudio (PortAudio binding)...
+pip install PyAudio>=0.2.14
 if errorlevel 1 (
-    echo.
-    echo WARNING: pipwin failed to install PyAudio.
-    echo Trying alternative method (unofficial binary wheel)...
-    pip install pyaudio --find-links https://github.com/intxcc/pyaudio_portaudio/releases || (
+    echo PyAudio wheel install failed. Trying pipwin fallback...
+    pip install pipwin >nul 2>&1
+    pipwin install pyaudio
+    if errorlevel 1 (
         echo.
         echo Could not install PyAudio automatically.
-        echo Manual fix: download the correct .whl from
-        echo   https://www.lfd.uci.edu/~gohlke/pythonlibs/#pyaudio
-        echo Then run:  pip install PyAudio-xxx.whl
+        echo Manual fix: download a matching .whl from
+        echo   https://github.com/intxcc/pyaudio_portaudio/releases
+        echo Then run:  pip install PyAudio-^<version^>.whl
+        exit /b 1
     )
 )
 
-REM --- Install remaining Python packages ---
+REM --- [3/5] openwakeword (ONNX backend on Python 3.13+) ---
 echo.
-echo [3/4] Installing Python packages...
-REM Skip PyAudio line since we installed it above
-pip install ^
-    openwakeword==0.6.0 ^
-    onnxruntime==1.17.1 ^
-    faster-whisper==1.0.3 ^
-    pyttsx3==2.90 ^
-    requests==2.31.0 ^
-    numpy==1.26.4
+echo [3/5] Installing openwakeword...
+if !PYVER! GEQ 313 (
+    echo Python ^>=3.13 detected -- using --no-deps ^(ONNX backend^)
+    pip install openwakeword==0.6.0 --no-deps
+) else (
+    pip install openwakeword==0.6.0
+)
 
-REM --- Download openWakeWord models ---
+REM --- [4/5] Remaining requirements ---
 echo.
-echo [4/4] Downloading openWakeWord models and Whisper base model...
-python -c "import openwakeword; openwakeword.utils.download_models(); print('openWakeWord models ready.')"
-python -c "from faster_whisper import WhisperModel; WhisperModel('base', device='cpu', compute_type='int8'); print('Whisper base model ready.')"
+echo [4/5] Installing remaining Python packages...
+pip install -r requirements.txt
+if errorlevel 1 ( echo ERROR: pip install -r requirements.txt failed. & exit /b 1 )
+
+REM --- [5/5] Models + Piper voice ---
+echo.
+echo [5/5] Downloading wake-word, Whisper and Piper models...
+python -c "import openwakeword.utils as u; u.download_models(); print('openWakeWord ready.')"
+python -c "from faster_whisper import WhisperModel; WhisperModel('base', device='cpu', compute_type='int8'); print('Whisper base ready.')"
+
+if not exist voices mkdir voices
+set VOICE_BASE=https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/medium
+if not exist voices\en_US-amy-medium.onnx (
+    curl -L -o voices\en_US-amy-medium.onnx %VOICE_BASE%/en_US-amy-medium.onnx
+)
+if not exist voices\en_US-amy-medium.onnx.json (
+    curl -L -o voices\en_US-amy-medium.onnx.json %VOICE_BASE%/en_US-amy-medium.onnx.json
+)
 
 echo.
 echo ============================================
 echo   Installation complete!
 echo.
-echo   Next steps:
 echo   1. Edit config.ini -- set SERVER host and port
-echo   2. Find your microphone:
-echo        run.bat --list-devices
-echo   3. Run Maya:
-echo        run.bat
+echo   2. List mics:  run.bat --list-devices
+echo   3. Start:      run.bat
 echo.
-echo   To start Maya automatically on Windows login,
-echo   add run.bat to your Startup folder:
-echo     Win + R  -->  shell:startup
+echo   Auto-start on login: drop run.bat in shell:startup
 echo ============================================
-pause
+endlocal
