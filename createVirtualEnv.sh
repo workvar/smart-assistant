@@ -11,8 +11,22 @@ if [ -d "$VENV_DIR" ]; then
     rm -rf "$VENV_DIR"
 fi
 
-echo "Creating venv with $(python3 --version)"
-python3 -m venv "$VENV_DIR"
+# Pick the newest available Python (skip the macOS system 3.9 by default).
+PYTHON_BIN=""
+for candidate in python3.14 python3.13 python3.12 python3.11 python3.10 python3; do
+    if command -v "$candidate" >/dev/null 2>&1; then
+        PYTHON_BIN="$candidate"
+        break
+    fi
+done
+
+if [ -z "$PYTHON_BIN" ]; then
+    echo "Error: no python3 interpreter found on PATH." >&2
+    exit 1
+fi
+
+echo "Creating venv with $($PYTHON_BIN --version) ($(command -v "$PYTHON_BIN"))"
+"$PYTHON_BIN" -m venv "$VENV_DIR"
 # shellcheck disable=SC1091
 source "$VENV_DIR/bin/activate"
 
