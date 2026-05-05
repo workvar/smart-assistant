@@ -32,6 +32,15 @@ import numpy as np
 import pyaudio
 import requests
 
+# Optional: WebRTC VAD gives much more reliable speech-end detection
+# than an RMS floor under any kind of background noise. Falls back to
+# RMS if the library isn't installed.
+try:
+    import webrtcvad
+    _VAD_AVAILABLE = True
+except ImportError:
+    _VAD_AVAILABLE = False
+
 import phrases
 import tts as tts_engine  # local module: Piper if available, pyttsx3 fallback
 import audio_output
@@ -119,9 +128,21 @@ class Speaker:
 # Audio recorder
 # ---------------------------------------------------------------------------
 class AudioRecorder:
+    """Records mic audio until the user has been silent for `silence_duration`
+    seconds, OR until `max_record_seconds` (safety net) — whichever comes
+    first. Speech detection uses WebRTC VAD when available, RMS otherwise.
+    """
+
+    # 20 ms VAD frame; at 16 kHz that's 320 samples = 640 bytes int16.
+    _VAD_FRAME_MS = 20
+    # Require at least this much detected speech before silence is allowed
+    # to end the recording. Stops a single cough or door-slam from passing
+    # for "user spoke and is now done".
+    _MIN_SPEECH_SECONDS = 0.3
+
     def __init__(self, sample_rate: int, channels: int, chunk_size: int,
                  silence_threshold: float, silence_duration: float,
-                 max_record_seconds: float):
+                 max_record_seconds: float, vad_aggressiveness: int = 2):
         self.sample_rate = sample_rate
         self.channels = channels
         self.chunk_size = chunk_size
@@ -129,33 +150,79 @@ class AudioRecorder:
         self.silence_duration = silence_duration
         self.max_record_seconds = max_record_seconds
 
-    def record_until_silence(self, stream: pyaudio.Stream) -> bytes:
-        """Record audio chunks until sustained silence or max duration."""
-        frames = []
-        silent_chunks = 0
-        chunks_per_sec = self.sample_rate / self.chunk_size
-        max_silent_chunks = int(self.silence_duration * chunks_per_sec)
-        max_chunks = int(self.max_record_seconds * chunks_per_sec)
+        self._vad_frame_samples = int(sample_rate * self._VAD_FRAME_MS / 1000)
+        if _VAD_AVAILABLE:
+            self._vad = webrtcvad.Vad(max(0, min(3, vad_aggressiveness)))
+            log.info(
+                f"Speech-end detection: WebRTC VAD "
+                f"(aggressiveness={vad_aggressiveness}, "
+                f"tail-silence={silence_duration:.1f}s)"
+            )
+        else:
+            self._vad = None
+            log.warning(
+                "webrtcvad not installed — falling back to RMS-energy silence "
+                "detection, which misfires under background noise. Install "
+                "with: pip install webrtcvad"
+            )
 
-        log.info("Recording... (speak your question)")
+    # ------------------------------------------------------------------ #
+    # speech / silence classification — one decision per chunk
+    # ------------------------------------------------------------------ #
+    def _is_speech(self, data: bytes) -> bool:
+        if self._vad is not None:
+            return self._is_speech_vad(data)
+        return self._is_speech_rms(data)
+
+    def _is_speech_vad(self, data: bytes) -> bool:
+        """Vote across the 20 ms VAD frames packed into this chunk."""
+        frame_bytes = self._vad_frame_samples * 2  # int16 = 2 bytes
+        n_frames = len(data) // frame_bytes
+        if n_frames == 0:
+            return False
+        votes = 0
+        for i in range(n_frames):
+            f = data[i * frame_bytes : (i + 1) * frame_bytes]
+            if self._vad.is_speech(f, self.sample_rate):
+                votes += 1
+        return votes >= max(1, n_frames // 2)
+
+    def _is_speech_rms(self, data: bytes) -> bool:
+        a = np.frombuffer(data, dtype=np.int16).astype(np.float32)
+        return float(np.sqrt(np.mean(a ** 2))) >= self.silence_threshold
+
+    # ------------------------------------------------------------------ #
+    # main capture loop
+    # ------------------------------------------------------------------ #
+    def record_until_silence(self, stream: pyaudio.Stream) -> bytes:
+        frames: list[bytes] = []
+        chunks_per_sec    = self.sample_rate / self.chunk_size
+        tail_silence      = max(1, int(self.silence_duration * chunks_per_sec))
+        max_chunks        = int(self.max_record_seconds * chunks_per_sec)
+        min_speech_chunks = max(1, int(self._MIN_SPEECH_SECONDS * chunks_per_sec))
+
+        speech_chunks = 0
+        silent_run    = 0
+
+        log.info(f"Recording... (stops {self.silence_duration:.1f}s after you finish)")
 
         while len(frames) < max_chunks:
             data = stream.read(self.chunk_size, exception_on_overflow=False)
             frames.append(data)
 
-            audio_array = np.frombuffer(data, dtype=np.int16).astype(np.float32)
-            rms = np.sqrt(np.mean(audio_array ** 2))
+            if self._is_speech(data):
+                speech_chunks += 1
+                silent_run = 0
+            elif speech_chunks > 0:
+                # Only count silence AFTER the user has started speaking,
+                # so leading silence doesn't pre-fill the counter.
+                silent_run += 1
 
-            if rms < self.silence_threshold:
-                silent_chunks += 1
-            else:
-                silent_chunks = 0
-
-            # Only stop on silence after at least 0.5s of actual speech
-            if silent_chunks >= max_silent_chunks and len(frames) > int(0.5 * chunks_per_sec):
+            if speech_chunks >= min_speech_chunks and silent_run >= tail_silence:
                 break
 
-        log.info(f"Recorded {len(frames)} chunks ({len(frames) / chunks_per_sec:.1f}s)")
+        duration = len(frames) / chunks_per_sec
+        log.info(f"Recorded {duration:.1f}s ({len(frames)} chunks)")
         return b"".join(frames)
 
     def save_wav(self, audio_data: bytes, path: str):
@@ -445,6 +512,7 @@ def main():
     silence_threshold = float(cfg["BEHAVIOR"]["silence_threshold"])
     silence_duration  = float(cfg["BEHAVIOR"]["silence_duration"])
     max_record_secs   = float(cfg["BEHAVIOR"]["max_record_seconds"])
+    vad_aggressiveness = int(cfg["BEHAVIOR"].get("vad_aggressiveness", "2"))
 
     # Optional [LED] section — falls back to safe defaults if absent.
     led_section       = cfg["LED"] if cfg.has_section("LED") else {}
@@ -519,6 +587,7 @@ def main():
         sample_rate=sample_rate, channels=channels, chunk_size=chunk_size,
         silence_threshold=silence_threshold, silence_duration=silence_duration,
         max_record_seconds=max_record_secs,
+        vad_aggressiveness=vad_aggressiveness,
     )
     transcriber = Transcriber(model_size=whisper_size)
     server      = MayaServerClient(host=server_host, port=server_port)
@@ -535,6 +604,15 @@ def main():
         num_pixels=led_num_pixels if led_enabled else 0,
         brightness=led_brightness,
     )
+    # If the user asked for LEDs in config but the hardware lib didn't
+    # load (e.g. neopixel_spi missing, SPI not enabled, not on a Pi),
+    # surface that loudly — silent no-op is the wrong default here.
+    if led_enabled and led._pixels is None:
+        log.warning(
+            "[LED] enabled = true but no LED hardware is available. "
+            "Run setup_leds.sh, then ./RGBtest.sh to verify, OR set "
+            "[LED] enabled = false to silence this warning."
+        )
     media = MediaPlayer()
     health = ServerHealthMonitor(
         server,

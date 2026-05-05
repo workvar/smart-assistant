@@ -39,5 +39,21 @@ pyttsx3>=2.90
 # HTTP client
 requests>=2.31.0
 
+# Voice Activity Detection — used to stop recording promptly when the
+# user pauses. Without it the recorder falls back to RMS-energy silence
+# detection, which misfires under any background noise and makes Maya
+# wait for max_record_seconds after every utterance.
+webrtcvad>=2.0.10
+
 # Numerics (>=2.0 for cp313 wheels)
 numpy>=2.0.0
+
+# Addressable RGB LED control (WS2812 via SPI on GPIO 10).
+# adafruit-blinka detects the platform at import time:
+#   - On a Pi: imports successfully, drives real hardware.
+#   - On macOS/Windows/x86 Linux: the package installs fine but
+#     `import board` raises NotImplementedError. led_controller.py
+#     catches that and falls back to a no-op stub, so this dep is
+#     safe to have in requirements.txt for every platform.
+adafruit-circuitpython-neopixel-spi>=1.0
+adafruit-blinka>=8.0

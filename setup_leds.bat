@@ -40,15 +40,23 @@ echo.
 
 call "%VENV%\Scripts\activate.bat"
 
-echo Installing Python LED libraries into venv...
-python -m pip install --upgrade pip --quiet
-python -m pip install --upgrade ^
+echo Verifying Python LED libraries in venv...
+REM install.bat now pulls these in via requirements.txt; this is a
+REM safety net for repos that haven't been re-installed yet.
+python -m pip install --upgrade --quiet ^
     adafruit-circuitpython-neopixel-spi ^
     adafruit-blinka
 if errorlevel 1 (
     echo.
     echo   pip install failed. See output above.
     exit /b 1
+)
+
+python -c "import neopixel_spi" 2>nul
+if errorlevel 1 (
+    echo   WARNING: neopixel_spi import failed - expected on non-Pi machines.
+) else (
+    echo   OK: neopixel_spi import successful.
 )
 
 echo.

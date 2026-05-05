@@ -49,7 +49,7 @@ fi
 
 # ---------- 3. Python libraries ----------
 echo
-echo "[3/3] Installing Python LED libraries into venv..."
+echo "[3/3] Verifying Python LED libraries in venv..."
 if [ ! -d "$VENV" ]; then
     echo "      Virtual environment not found at: $VENV"
     echo "      Run install.sh first."
@@ -59,10 +59,22 @@ fi
 # shellcheck source=/dev/null
 source "$VENV/bin/activate"
 
-pip install --upgrade pip --quiet
-pip install --upgrade \
+# install.sh now installs these via requirements.txt; this is a
+# safety net for repos that haven't been re-installed since the
+# requirements were updated.
+pip install --upgrade --quiet \
     adafruit-circuitpython-neopixel-spi \
     adafruit-blinka
+
+python - <<'PY'
+import sys
+try:
+    import neopixel_spi  # noqa: F401
+    print("      OK: neopixel_spi import successful.")
+except Exception as e:
+    print(f"      WARNING: neopixel_spi import failed → {e}")
+    sys.exit(0)  # don't fail the script on non-Pi machines
+PY
 
 echo
 echo "============================================================"

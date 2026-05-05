@@ -69,6 +69,12 @@ class LEDController:
                     auto_write=False,
                     pixel_order=GRB,
                 )
+                # Clear immediately on init so cold-boot starts from a known
+                # dark state. Without this, WS2812 latches retain whatever
+                # was last shifted in (or random data if the line floated)
+                # and you get the classic "stuck on blue" symptom.
+                self._pixels.fill(OFF)
+                self._pixels.show()
                 log.info(f"LED controller ready: {num_pixels} px on SPI/GPIO 10")
             except Exception as e:
                 log.warning(f"LED hardware init failed: {e}")
