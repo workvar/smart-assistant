@@ -102,10 +102,19 @@ class LEDController:
     # ------------------------------------------------------------------ #
     # public state API
     # ------------------------------------------------------------------ #
+    def set_solid(self, color: Color) -> None:
+        """Stop any running animation and hold a single colour.
+
+        Useful for tests and one-off colour states. State-machine code
+        in client.py should prefer the named helpers (set_listening, etc.)
+        so the meaning of each colour stays in one place.
+        """
+        self._stop_animation()
+        self._fill(color)
+
     def set_listening(self) -> None:
         """Solid blue — wake word fired, recording user speech."""
-        self._stop_animation()
-        self._fill(BLUE)
+        self.set_solid(BLUE)
 
     def set_thinking(self) -> None:
         """Pulsing green — waiting on server response."""

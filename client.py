@@ -449,8 +449,19 @@ def main():
     # Optional [LED] section — falls back to safe defaults if absent.
     led_section       = cfg["LED"] if cfg.has_section("LED") else {}
     led_enabled       = led_section.get("enabled", "true").lower() == "true"
-    led_num_pixels    = int(led_section.get("num_pixels", "8"))
     led_brightness    = float(led_section.get("brightness", "0.3"))
+
+    # num_pixels accepts a number, OR one of the aliases  n / auto / long / max
+    # for a long strip whose exact LED count isn't known. The aliases pick a
+    # safe upper-bound (300) — sending data for more pixels than physically
+    # exist is harmless, so erring high is the right default for long strips.
+    LONG_STRIP_DEFAULT = 300
+    np_raw = led_section.get("num_pixels", "8").strip().lower()
+    if np_raw in ("n", "auto", "long", "max"):
+        led_num_pixels = LONG_STRIP_DEFAULT
+        log.info(f"LED num_pixels='{np_raw}' — using {LONG_STRIP_DEFAULT} for long strip")
+    else:
+        led_num_pixels = int(np_raw)
 
     # Optional [HEALTH] section.
     health_section    = cfg["HEALTH"] if cfg.has_section("HEALTH") else {}
