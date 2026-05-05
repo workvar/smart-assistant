@@ -138,7 +138,7 @@ class AudioRecorder:
     # Require at least this much detected speech before silence is allowed
     # to end the recording. Stops a single cough or door-slam from passing
     # for "user spoke and is now done".
-    _MIN_SPEECH_SECONDS = 0.3
+    _MIN_SPEECH_SECONDS = 0.2
 
     def __init__(self, sample_rate: int, channels: int, chunk_size: int,
                  silence_threshold: float, silence_duration: float,
@@ -225,8 +225,30 @@ class AudioRecorder:
         log.info(f"Recorded {duration:.1f}s ({len(frames)} chunks)")
         return b"".join(frames)
 
+    @staticmethod
+    def _normalize(audio_data: bytes) -> bytes:
+        """Peak-normalise to ~-3.5 dBFS before saving.
+
+        Pi mics often capture at low level; Whisper's accuracy drops fast
+        below ~-12 dBFS. Boosting to a consistent target peak gives the
+        decoder the dynamic range it expects without distortion.
+        """
+        samples = np.frombuffer(audio_data, dtype=np.int16).astype(np.float32)
+        if samples.size == 0:
+            return audio_data
+        peak = float(np.max(np.abs(samples)))
+        if peak < 100:           # essentially silent — leave alone
+            return audio_data
+        target = 22000           # ~67% of int16 max → ~-3.5 dBFS headroom
+        gain = min(target / peak, 6.0)   # cap at 6× to avoid blowing up noise
+        if gain <= 1.05:         # already loud enough
+            return audio_data
+        boosted = np.clip(samples * gain, -32768, 32767).astype(np.int16)
+        return boosted.tobytes()
+
     def save_wav(self, audio_data: bytes, path: str):
-        """Save raw PCM bytes to a WAV file."""
+        """Save raw PCM bytes to a WAV file (auto-gain applied)."""
+        audio_data = self._normalize(audio_data)
         with wave.open(path, "wb") as wf:
             wf.setnchannels(self.channels)
             wf.setsampwidth(2)  # 16-bit PCM
@@ -238,18 +260,37 @@ class AudioRecorder:
 # Transcriber (Faster-Whisper — CPU, int8, works on all platforms)
 # ---------------------------------------------------------------------------
 class Transcriber:
-    def __init__(self, model_size: str):
+    def __init__(self, model_size: str, language: str = ""):
         log.info(f"Loading Whisper model '{model_size}' — may take a moment on first run...")
         from faster_whisper import WhisperModel
         self.model = WhisperModel(model_size, device="cpu", compute_type="int8")
+        # Force a language to skip detection (faster + more accurate on
+        # short clips). Empty string = auto-detect across en/hi.
+        self.language = (language or "").strip().lower() or None
+        if self.language:
+            log.info(f"Whisper language pinned to '{self.language}'")
         log.info("Whisper model ready.")
 
     def transcribe(self, wav_path: str):
         """Transcribe audio. Returns text string, or None if language is unsupported."""
-        segments, info = self.model.transcribe(wav_path, beam_size=5)
+        kwargs = dict(
+            beam_size=5,
+            # Internal Silero VAD strips silence + non-speech (e.g. the
+            # wake-cue chirp) before decoding — major accuracy win.
+            vad_filter=True,
+            vad_parameters={"min_silence_duration_ms": 300},
+            # Whisper otherwise carries hidden context across chunks and
+            # on short Pi clips this hallucinates words.
+            condition_on_previous_text=False,
+        )
+        if self.language:
+            kwargs["language"] = self.language
+
+        segments, info = self.model.transcribe(wav_path, **kwargs)
         text = " ".join(seg.text.strip() for seg in segments).strip()
         log.info(f"Transcription ({info.language}): '{text}'")
-        if info.language not in ("hi", "en"):
+        # When language is pinned we trust the user; otherwise enforce en/hi.
+        if not self.language and info.language not in ("hi", "en"):
             log.info(f"Unsupported language '{info.language}' — rejecting transcription")
             return None
         return text
@@ -507,6 +548,7 @@ def main():
     wake_word_thresh  = float(cfg["WAKE_WORD"]["threshold"])
     infer_fw_raw      = cfg["WAKE_WORD"].get("inference_framework", "auto")
     whisper_size      = cfg["WHISPER"]["model_size"]
+    whisper_language  = cfg["WHISPER"].get("language", "").strip()
     tts_rate          = int(cfg["TTS"]["rate"])
     tts_volume        = float(cfg["TTS"]["volume"])
     silence_threshold = float(cfg["BEHAVIOR"]["silence_threshold"])
@@ -589,7 +631,7 @@ def main():
         max_record_seconds=max_record_secs,
         vad_aggressiveness=vad_aggressiveness,
     )
-    transcriber = Transcriber(model_size=whisper_size)
+    transcriber = Transcriber(model_size=whisper_size, language=whisper_language)
     server      = MayaServerClient(host=server_host, port=server_port)
     wake_detect = WakeWordDetector(
         model=wake_word_model,
