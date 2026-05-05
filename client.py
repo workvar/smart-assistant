@@ -32,8 +32,16 @@ import numpy as np
 import pyaudio
 import requests
 
+import phrases
 import tts as tts_engine  # local module: Piper if available, pyttsx3 fallback
+import audio_output
+import easter_eggs
+from audio_cue import WakeCue
 from audio_stream import MicrophoneStream
+from led_controller import LEDController
+from media_player import MediaPlayer
+from phrase_cache import PhraseCache
+from server_health import ServerHealthMonitor
 
 # ---------------------------------------------------------------------------
 # Platform detection
@@ -76,6 +84,7 @@ class Speaker:
     def __init__(self, rate: int, volume: float):
         self._rate = rate
         self._volume = volume
+        self._cache = PhraseCache()
         # Best-effort: configure pyttsx3 properties up front so the fallback
         # respects the user's rate/volume.
         try:
@@ -88,12 +97,22 @@ class Speaker:
             log.warning(f"pyttsx3 init skipped ({e}); will rely on Piper.")
         log.info(f"TTS engine initialised: {tts_engine.engine_name()} ({PLATFORM})")
 
+    def prerender(self, phrase_list):
+        """Pre-render fixed phrases so subsequent say() calls skip Piper startup."""
+        self._cache.prerender(phrase_list)
+
     def say(self, text: str):
         log.info(f"Maya says: {text}")
         try:
-            tts_engine.speak(text)
+            if self._cache.has(text):
+                self._cache.play(text)
+            else:
+                tts_engine.speak(text)
         except Exception as e:
             log.error(f"TTS failed: {e}")
+
+    def cleanup(self):
+        self._cache.cleanup()
 
 
 # ---------------------------------------------------------------------------
@@ -214,9 +233,10 @@ class ThinkingSound:
     PAUSE_SECS = 0.35   # silence between pulses
     SAMPLE_RATE = 16000
 
-    def __init__(self):
+    def __init__(self, output_device_index: int = -1):
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
+        self._output_device_index = output_device_index
 
     def _generate_beep(self) -> np.ndarray:
         n = int(self.BEEP_SECS * self.SAMPLE_RATE)
@@ -230,12 +250,15 @@ class ThinkingSound:
 
     def _play_loop(self):
         pa = pyaudio.PyAudio()
-        stream = pa.open(
+        kwargs = dict(
             format=pyaudio.paFloat32,
             channels=1,
             rate=self.SAMPLE_RATE,
             output=True,
         )
+        if self._output_device_index >= 0:
+            kwargs["output_device_index"] = self._output_device_index
+        stream = pa.open(**kwargs)
         beep = self._generate_beep().tobytes()
         pause_samples = int(self.PAUSE_SECS * self.SAMPLE_RATE)
         pause = np.zeros(pause_samples, dtype=np.float32).tobytes()
@@ -295,22 +318,49 @@ class WakeWordDetector:
 # Audio device helpers
 # ---------------------------------------------------------------------------
 def list_audio_devices():
-    """Print all available input audio devices to help choose a mic index."""
+    """Print available input AND output devices to help choose indices."""
     pa = pyaudio.PyAudio()
+
+    try:
+        default_in = pa.get_default_input_device_info().get("index")
+    except Exception:
+        default_in = None
+    try:
+        default_out = pa.get_default_output_device_info().get("index")
+    except Exception:
+        default_out = None
+
     print("\nAvailable audio INPUT devices:")
-    print("-" * 50)
-    found_any = False
+    print("-" * 60)
+    found_in = False
     for i in range(pa.get_device_count()):
         info = pa.get_device_info_by_index(i)
         if info.get("maxInputChannels", 0) > 0:
-            default_marker = " <-- default" if i == pa.get_default_input_device_info().get("index") else ""
-            print(f"  [{i}] {info['name']} (channels: {info['maxInputChannels']}){default_marker}")
-            found_any = True
-    if not found_any:
-        print("  No input devices found. Check your microphone.")
-    print("-" * 50)
-    print("Set your chosen index in config.ini under [AUDIO] device_index = N")
-    print("Use device_index = -1 to use the system default.\n")
+            mark = " <-- default" if i == default_in else ""
+            print(f"  [{i}] {info['name']} (channels: {info['maxInputChannels']}){mark}")
+            found_in = True
+    if not found_in:
+        print("  No input devices found.")
+
+    print("\nAvailable audio OUTPUT devices:")
+    print("-" * 60)
+    found_out = False
+    for i in range(pa.get_device_count()):
+        info = pa.get_device_info_by_index(i)
+        if info.get("maxOutputChannels", 0) > 0:
+            mark = " <-- default" if i == default_out else ""
+            print(f"  [{i}] {info['name']} (channels: {info['maxOutputChannels']}){mark}")
+            found_out = True
+    if not found_out:
+        print("  No output devices found.")
+
+    print("-" * 60)
+    print("Configure in config.ini under [AUDIO]:")
+    print("  device_index        = N    # microphone (PyAudio index, -1 = default)")
+    print("  output_device_index = N    # cue/thinking tone (PyAudio index, -1 = default)")
+    print("  aplay_device        = NAME # TTS via aplay (ALSA name, blank = default)")
+    print("\nALSA names for `aplay_device` come from:  aplay -l")
+    print("Examples:  plughw:1,0   |   hw:CARD=Headphones   |   default:CARD=UAC2\n")
     pa.terminate()
 
 
@@ -384,6 +434,8 @@ def main():
     channels          = int(cfg["AUDIO"]["channels"])
     chunk_size        = int(cfg["AUDIO"]["chunk_size"])
     device_index      = int(cfg["AUDIO"].get("device_index", "-1"))
+    output_dev_index  = int(cfg["AUDIO"].get("output_device_index", "-1"))
+    aplay_device      = cfg["AUDIO"].get("aplay_device", "").strip()
     wake_word_model   = cfg["WAKE_WORD"]["model"]
     wake_word_thresh  = float(cfg["WAKE_WORD"]["threshold"])
     infer_fw_raw      = cfg["WAKE_WORD"].get("inference_framework", "auto")
@@ -394,18 +446,64 @@ def main():
     silence_duration  = float(cfg["BEHAVIOR"]["silence_duration"])
     max_record_secs   = float(cfg["BEHAVIOR"]["max_record_seconds"])
 
+    # Optional [LED] section — falls back to safe defaults if absent.
+    led_section       = cfg["LED"] if cfg.has_section("LED") else {}
+    led_enabled       = led_section.get("enabled", "true").lower() == "true"
+    led_num_pixels    = int(led_section.get("num_pixels", "8"))
+    led_brightness    = float(led_section.get("brightness", "0.3"))
+
+    # Optional [HEALTH] section.
+    health_section    = cfg["HEALTH"] if cfg.has_section("HEALTH") else {}
+    health_interval   = int(health_section.get("check_interval", "600"))  # 10 min
+
     inference_framework = resolve_inference_framework(infer_fw_raw)
+
+    # Pre-init PyAudio so we can auto-detect the 3.5mm jack for both the
+    # ALSA (aplay) and PyAudio output paths. Reused for the input stream
+    # and the wake-cue/thinking-tone output later.
+    pa = pyaudio.PyAudio()
+
+    # Auto-detect: prefer the Pi's 3.5mm headphone jack over HDMI when the
+    # user hasn't explicitly configured an output device. Explicit config
+    # always wins — we only fill in blanks here.
+    if IS_LINUX:
+        if not aplay_device:
+            detected = audio_output.find_alsa_headphones()
+            if detected:
+                aplay_device = detected
+                log.info(f"Auto-selected 3.5mm jack for TTS (aplay): {aplay_device}")
+        if output_dev_index < 0:
+            detected_idx = audio_output.find_pyaudio_headphones(pa)
+            if detected_idx is not None:
+                output_dev_index = detected_idx
+                info = pa.get_device_info_by_index(detected_idx)
+                log.info(
+                    f"Auto-selected 3.5mm jack for PyAudio: "
+                    f"index {detected_idx} ({info.get('name')})"
+                )
+
+    # Route every aplay invocation (TTS + cached phrases) to the resolved
+    # ALSA device. Empty string = system default. Find names via `aplay -l`.
+    tts_engine.set_aplay_device(aplay_device)
+    if aplay_device:
+        log.info(f"TTS aplay device: {aplay_device}")
+    if output_dev_index >= 0:
+        log.info(f"PyAudio output device index: {output_dev_index}")
 
     if args.test_tts:
         speaker = Speaker(rate=tts_rate, volume=tts_volume)
-        speaker.say("Hello! I am Maya, your college receptionist. Text to speech is working correctly.")
+        speaker.say(phrases.TTS_TEST)
+        pa.terminate()
         return
 
     log.info(f"Starting Maya client on {PLATFORM}")
 
     # Initialise components
     speaker     = Speaker(rate=tts_rate, volume=tts_volume)
-    thinking    = ThinkingSound()
+    # Pre-render every fixed phrase to a WAV so each utterance during the
+    # main loop is just an `aplay` call (no Piper subprocess spinup).
+    speaker.prerender(phrases.all_phrases())
+    thinking    = ThinkingSound(output_device_index=output_dev_index)
     recorder    = AudioRecorder(
         sample_rate=sample_rate, channels=channels, chunk_size=chunk_size,
         silence_threshold=silence_threshold, silence_duration=silence_duration,
@@ -419,21 +517,31 @@ def main():
         inference_framework=inference_framework,
     )
 
-    # Server health check
+    # LEDs + media player + periodic server health check.
+    # When `enabled = false`, build the controller but skip hardware init
+    # by passing 0 pixels — every method becomes a no-op.
+    led = LEDController(
+        num_pixels=led_num_pixels if led_enabled else 0,
+        brightness=led_brightness,
+    )
+    media = MediaPlayer()
+    health = ServerHealthMonitor(
+        server,
+        on_change=led.set_server_reachable,
+        interval_seconds=health_interval,
+    )
     log.info(f"Checking Maya server at {server_host}:{server_port}...")
-    if server.health_check():
-        log.info("Server is reachable.")
-    else:
-        log.warning("Server is NOT reachable. Will retry on each query.")
+    health.check_now()    # initial sync — primes the LED idle state
+    health.start()        # then poll every `health_interval` seconds
 
-    # Open audio stream
-    pa     = pyaudio.PyAudio()
+    # Open audio stream (pa was pre-initialised earlier for auto-detection).
     stream = open_audio_stream(pa, sample_rate, channels, chunk_size, device_index)
+    wake_cue = WakeCue(pa, output_device_index=output_dev_index)
 
     log.info("=" * 50)
     log.info("Maya is ready. Listening for wake word...")
     log.info("=" * 50)
-    speaker.say("Hello! My name is Maya and I am here to assist you. Say Hello Maya to get started.")
+    speaker.say(phrases.STARTUP)
 
     debug_audio = os.environ.get("MAYA_DEBUG_AUDIO") == "1"
     chunk_count = 0
@@ -450,12 +558,15 @@ def main():
                     log.info(f"[debug] audio RMS={rms:.1f}")
 
             if wake_detect.process(audio_array, debug=debug_audio):
-                speakGreetings = ("Yes?", "I'm listening", "Ummhmm?")
-                speaker.say(speakGreetings[int(time.time()) % len(speakGreetings)])
+                # 1. Quick non-blocking chirp + BLUE LED while we record.
+                wake_cue.play_async()
+                led.set_listening()
 
                 audio_data = recorder.record_until_silence(stream)
 
-                # Save to a temp WAV, transcribe, then clean up
+                # End of speech → drop back to idle while we transcribe.
+                led.clear_active()
+
                 suffix = ".wav"
                 with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
                     tmp_path = tmp.name
@@ -470,20 +581,45 @@ def main():
                         pass  # Windows may lock the file briefly; not critical
 
                 if query_text is None:
-                    speaker.say("Sorry, I only support Hindi, English, and Hinglish. Please try again.")
+                    speaker.say(phrases.UNSUPPORTED_LANGUAGE)
                     continue
 
                 if not query_text:
-                    speaker.say("Sorry, I didn't catch that. Please try again.")
+                    speaker.say(phrases.UNCLEAR)
                     continue
 
-                log.info(f"Sending query to server: '{query_text}'")
-                checkingTexts = ("Let me check that for you.", "One moment please.", "I am new here, lemme find that out.", "Let me collect the information for you.")
-                speaker.say(checkingTexts[int(time.time()) % len(checkingTexts)])
+                # 2. Easter-egg detection BEFORE the server round-trip.
+                if easter_eggs.is_party(query_text):
+                    log.info("Easter egg: PARTY")
+                    led.set_party()
+                    media.play("party")
+                    media.wait()
+                    led.clear_active()
+                    continue
 
+                if easter_eggs.is_birthday(query_text):
+                    log.info("Easter egg: BIRTHDAY")
+                    led.set_birthday()
+                    media.play("birthday")
+                    media.wait()
+                    led.clear_active()
+                    continue
+
+                # 3. Normal flow → GREEN pulse while waiting on server.
+                log.info(f"Sending query to server: '{query_text}'")
+                speaker.say(phrases.CHECKING[int(time.time()) % len(phrases.CHECKING)])
+
+                led.set_thinking()
                 thinking.start()
                 response = server.ask(query_text)
                 thinking.stop()
+                led.clear_active()
+
+                # If the request failed, it counts as an unreachable signal —
+                # poke the health monitor so the LED idle goes RED right away
+                # instead of waiting up to `health_interval` for the next poll.
+                if response.startswith("Sorry, I cannot reach the Maya server"):
+                    health.check_now()
 
                 speaker.say(response)
 
@@ -491,11 +627,15 @@ def main():
 
     except KeyboardInterrupt:
         log.info("Shutting down Maya client...")
-        speaker.say("Goodbye! See you around!")
+        speaker.say(phrases.GOODBYE)
     finally:
+        health.stop()
+        media.stop()
+        led.shutdown()
         stream.stop_stream()
         stream.close()
         pa.terminate()
+        speaker.cleanup()
 
 
 if __name__ == "__main__":

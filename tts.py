@@ -20,6 +20,29 @@ _VOICE_PATH = Path(__file__).parent / "voices" / "en_US-amy-medium.onnx"
 _PIPER_BIN = shutil.which("piper")
 _PIPER_AVAILABLE = bool(_PIPER_BIN) and _VOICE_PATH.exists()
 
+# ALSA device used by every aplay call. Empty = system default.
+# Set via `set_aplay_device("plughw:1,0")` (find names with: aplay -l).
+_aplay_device: str = ""
+
+
+def set_aplay_device(device: str) -> None:
+    """Configure the ALSA device used by every aplay invocation.
+
+    Pass an ALSA device string (e.g. "plughw:1,0", "hw:CARD=Headphones")
+    to route TTS to a non-default output. Empty string keeps the system
+    default. Find names with `aplay -l`.
+    """
+    global _aplay_device
+    _aplay_device = (device or "").strip()
+
+
+def _aplay_cmd(extra: list[str]) -> list[str]:
+    """Build an aplay command line, injecting -D when a device is configured."""
+    cmd = ["aplay", "-q"]
+    if _aplay_device:
+        cmd += ["-D", _aplay_device]
+    return cmd + extra
+
 
 def _speak_piper(text: str) -> None:
     """Pipe Piper output directly into aplay (raw 22050 Hz mono S16_LE)."""
@@ -30,7 +53,7 @@ def _speak_piper(text: str) -> None:
         stderr=subprocess.DEVNULL,
     )
     aplay = subprocess.Popen(
-        ["aplay", "-q", "-r", "22050", "-f", "S16_LE", "-t", "raw", "-"],
+        _aplay_cmd(["-r", "22050", "-f", "S16_LE", "-t", "raw", "-"]),
         stdin=piper.stdout,
         stderr=subprocess.DEVNULL,
     )
@@ -71,6 +94,46 @@ def speak(text: str) -> None:
     except Exception as e:
         log.warning("Piper failed (%s); falling back to pyttsx3", e)
     _speak_pyttsx(text)
+
+
+def synthesize_to_wav(text: str, output_path) -> bool:
+    """Render `text` to a WAV file using Piper. Returns True on success.
+
+    Used by the phrase cache to pre-render fixed greetings at startup so
+    that the hot path can skip Piper's subprocess startup. Returns False
+    if Piper isn't available or synthesis failed — callers should then
+    fall back to live `speak()`.
+    """
+    if not _PIPER_AVAILABLE or not text.strip():
+        return False
+    output_path = Path(output_path)
+    try:
+        subprocess.run(
+            [_PIPER_BIN, "--model", str(_VOICE_PATH),
+             "--output_file", str(output_path)],
+            input=text.encode(),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=60,
+            check=True,
+        )
+    except Exception as e:
+        log.warning("synthesize_to_wav failed for %r: %s", text[:40], e)
+        return False
+    return output_path.exists() and output_path.stat().st_size > 100
+
+
+def play_wav_blocking(wav_path) -> None:
+    """Play a WAV file via aplay (blocking). No-op if aplay is missing."""
+    try:
+        subprocess.run(
+            _aplay_cmd([str(wav_path)]),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+    except FileNotFoundError:
+        log.warning("aplay not found; cannot play cached WAV %s", wav_path)
 
 
 def engine_name() -> str:
