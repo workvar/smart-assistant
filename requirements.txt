@@ -5,8 +5,15 @@
 fastapi==0.111.0
 uvicorn[standard]==0.30.1
 
+# Multipart parser — required by /ask_audio for WAV uploads.
+python-multipart>=0.0.9
+
 # Async HTTP client (for Ollama API calls)
 httpx==0.27.0
 
 # Data validation
 pydantic>=2.10
+
+# Server-side speech-to-text. Clients upload WAVs to /ask_audio;
+# the server transcribes here in 1-2 s instead of 15-30 s on a Pi.
+faster-whisper>=1.0.0

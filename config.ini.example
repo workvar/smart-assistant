@@ -35,3 +35,31 @@ max_history = 6
 level = INFO
 # Set to a file path to log to file, or leave blank to log to console only
 log_file =
+
+[WHISPER]
+# Server-side speech-to-text. The server runs Whisper for all clients
+# calling /ask_audio — this is where the heavy lifting moved off the
+# Raspberry Pi.
+#   tiny.en  ~39 MB   — fast on any CPU
+#   base.en  ~74 MB   — recommended (fast + accurate on x86)
+#   small    ~244 MB  — multilingual
+#   medium   ~769 MB  — best accuracy, needs decent CPU/GPU
+model_size = base.en
+
+# Pin a language to skip auto-detection (faster + more accurate on
+# short clips).   en = English   |   hi = Hindi   |   blank = auto
+language = en
+
+[TTS]
+# Server-side Piper TTS. The server renders the LLM's spoken reply
+# once and ships the WAV bytes to the client. Cached fixed phrases
+# stay on the Pi.
+#
+# To enable:
+#   1. Install Piper:  https://github.com/rhasspy/piper
+#   2. Drop the .onnx voice into the server's voices/ folder
+#   3. Point voice_path at it (relative to server.py)
+#
+# If Piper isn't on PATH the endpoint just returns empty audio and
+# the Pi falls back to its own local Piper for that one response.
+voice_path = voices/en_US-amy-medium.onnx

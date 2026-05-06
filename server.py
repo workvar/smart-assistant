@@ -19,6 +19,7 @@ API Endpoints:
 """
 
 import argparse
+import base64
 import configparser
 import logging
 import sys
@@ -30,9 +31,12 @@ from typing import Optional
 
 import httpx
 import uvicorn
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
+
+import asr
+import tts as server_tts
 
 # ---------------------------------------------------------------------------
 # Argument parsing
@@ -62,6 +66,15 @@ MAX_HISTORY = int(cfg["CONVERSATION"]["max_history"])
 
 LOG_LEVEL = cfg["LOGGING"]["level"].upper()
 LOG_FILE = cfg["LOGGING"].get("log_file", "").strip()
+
+# Whisper STT (optional section — defaults match the Pi config).
+WHISPER_SECTION = cfg["WHISPER"] if cfg.has_section("WHISPER") else {}
+WHISPER_MODEL = WHISPER_SECTION.get("model_size", "base.en")
+WHISPER_LANG = WHISPER_SECTION.get("language", "en")
+
+# Server-side Piper TTS (optional — server still works without it).
+TTS_SECTION = cfg["TTS"] if cfg.has_section("TTS") else {}
+TTS_VOICE_PATH = TTS_SECTION.get("voice_path", "voices/en_US-amy-medium.onnx")
 
 # ---------------------------------------------------------------------------
 # Logging
@@ -147,8 +160,69 @@ async def lifespan(app: FastAPI):
     college_context = load_college_context()
     system_prompt = build_system_prompt(college_context)
     log.info(f"Maya server starting — model: {OLLAMA_MODEL} | Ollama: {OLLAMA_URL}")
+    # Heavy lifting that previously ran on the Pi: load Whisper + Piper.
+    asr.init(model_size=WHISPER_MODEL, language=WHISPER_LANG)
+    server_tts.init(voice_path=TTS_VOICE_PATH)
     yield
     log.info("Maya server shutting down.")
+
+
+# ---------------------------------------------------------------------------
+# Shared LLM helper — used by both /query and /ask_audio
+# ---------------------------------------------------------------------------
+async def run_llm(query: str, session_id: Optional[str]) -> tuple[str, str]:
+    """Run one Ollama chat turn. Returns (answer, session_id).
+
+    Raises HTTPException on connection / timeout / upstream errors so
+    callers don't have to reproduce the error mapping.
+    """
+    sid = session_id or str(uuid.uuid4())
+    history = conversation_history[sid]
+
+    messages = [{"role": "system", "content": system_prompt}]
+    messages.extend(list(history))
+    messages.append({"role": "user", "content": query})
+
+    log.info(f"[{sid[:8]}] Query: '{query}' (history: {len(history)} msgs)")
+
+    payload = {
+        "model": OLLAMA_MODEL,
+        "messages": messages,
+        "stream": False,
+        "options": {
+            "temperature": 0.7,
+            "top_p": 0.9,
+            "num_predict": 200,
+        },
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=90.0) as client:
+            ollama_response = await client.post(OLLAMA_URL, json=payload)
+            ollama_response.raise_for_status()
+    except httpx.ConnectError:
+        log.error(f"Cannot connect to Ollama at {OLLAMA_URL}")
+        raise HTTPException(
+            status_code=503,
+            detail=f"Cannot connect to Ollama at {OLLAMA_URL}. Is Ollama running?",
+        )
+    except httpx.TimeoutException:
+        log.error("Ollama request timed out.")
+        raise HTTPException(status_code=504, detail="Ollama timed out. Try again.")
+    except httpx.HTTPStatusError as e:
+        log.error(f"Ollama returned error: {e.response.status_code} {e.response.text}")
+        raise HTTPException(status_code=502, detail=f"Ollama error: {e.response.text}")
+
+    data = ollama_response.json()
+    answer = (data.get("message", {}).get("content") or "").strip()
+    if not answer:
+        answer = "I'm sorry, I couldn't generate a response. Please try again."
+
+    history.append({"role": "user", "content": query})
+    history.append({"role": "assistant", "content": answer})
+
+    log.info(f"[{sid[:8]}] Response: '{answer[:80]}{'...' if len(answer) > 80 else ''}'")
+    return answer, sid
 
 
 # ---------------------------------------------------------------------------
@@ -188,64 +262,71 @@ class QueryResponse(BaseModel):
 # ---------------------------------------------------------------------------
 @app.post("/query", response_model=QueryResponse)
 async def handle_query(request: QueryRequest):
-    """
-    Receive a text query from the Pi, enrich with context, query Ollama, return response.
-    """
+    """Text-in / text-out — used as a fallback when the client is doing
+    its own Whisper STT (e.g. server is reachable but Whisper isn't, or
+    the operator wants the legacy flow)."""
     query = request.query.strip()
     if not query:
         raise HTTPException(status_code=400, detail="Query must not be empty.")
+    answer, sid = await run_llm(query, request.session_id)
+    return QueryResponse(response=answer, query=query, session_id=sid)
 
-    session_id = request.session_id or str(uuid.uuid4())
-    history = conversation_history[session_id]
 
-    # Build message list: system + history + new user message
-    messages = [{"role": "system", "content": system_prompt}]
-    messages.extend(list(history))
-    messages.append({"role": "user", "content": query})
+# ---------------------------------------------------------------------------
+# /ask_audio — full thin-client endpoint
+# ---------------------------------------------------------------------------
+class AudioQueryResponse(BaseModel):
+    transcript: str
+    response: str
+    session_id: str
+    language: str
+    # Base64-encoded WAV of the spoken response. Empty when server-side
+    # TTS is disabled — clients should fall back to local TTS.
+    audio_b64: str
 
-    log.info(f"[{session_id[:8]}] Query: '{query}' (history: {len(history)} msgs)")
 
-    payload = {
-        "model": OLLAMA_MODEL,
-        "messages": messages,
-        "stream": False,
-        "options": {
-            "temperature": 0.7,
-            "top_p": 0.9,
-            "num_predict": 200,   # cap response length for spoken output
-        },
-    }
+@app.post("/ask_audio", response_model=AudioQueryResponse)
+async def handle_audio_query(
+    file: UploadFile = File(...),
+    session_id: Optional[str] = Form(None),
+):
+    """WAV-in / text+audio-out: STT + LLM + TTS in one round-trip."""
+    if not asr.is_ready():
+        raise HTTPException(status_code=503, detail="Server ASR not initialised.")
 
-    try:
-        async with httpx.AsyncClient(timeout=90.0) as client:
-            ollama_response = await client.post(OLLAMA_URL, json=payload)
-            ollama_response.raise_for_status()
-    except httpx.ConnectError:
-        log.error(f"Cannot connect to Ollama at {OLLAMA_URL}")
+    wav_bytes = await file.read()
+    if not wav_bytes:
+        raise HTTPException(status_code=400, detail="Empty audio upload.")
+
+    transcript, lang = asr.transcribe_bytes(wav_bytes)
+
+    if transcript is None:
         raise HTTPException(
-            status_code=503,
-            detail=f"Cannot connect to Ollama at {OLLAMA_URL}. Is Ollama running?",
+            status_code=415,
+            detail=f"Unsupported language '{lang}' — only en/hi accepted.",
         )
-    except httpx.TimeoutException:
-        log.error("Ollama request timed out.")
-        raise HTTPException(status_code=504, detail="Ollama timed out. Try again.")
-    except httpx.HTTPStatusError as e:
-        log.error(f"Ollama returned error: {e.response.status_code} {e.response.text}")
-        raise HTTPException(status_code=502, detail=f"Ollama error: {e.response.text}")
+    if not transcript.strip():
+        # Silent / unclear audio — return a polite placeholder so the
+        # client speaks the standard "didn't catch that" line locally.
+        return AudioQueryResponse(
+            transcript="", response="", language=lang,
+            session_id=session_id or str(uuid.uuid4()), audio_b64="",
+        )
 
-    data = ollama_response.json()
-    answer = data.get("message", {}).get("content", "").strip()
+    answer, sid = await run_llm(transcript, session_id)
 
-    if not answer:
-        answer = "I'm sorry, I couldn't generate a response. Please try again."
+    # Server-side TTS for the dynamic response. Empty bytes is OK —
+    # the Pi will fall back to its local Piper for that one line.
+    audio_bytes = server_tts.synthesize(answer)
+    audio_b64 = base64.b64encode(audio_bytes).decode("ascii") if audio_bytes else ""
 
-    # Update conversation history for this session
-    history.append({"role": "user", "content": query})
-    history.append({"role": "assistant", "content": answer})
-
-    log.info(f"[{session_id[:8]}] Response: '{answer[:80]}{'...' if len(answer) > 80 else ''}'")
-
-    return QueryResponse(response=answer, query=query, session_id=session_id)
+    return AudioQueryResponse(
+        transcript=transcript,
+        response=answer,
+        session_id=sid,
+        language=lang,
+        audio_b64=audio_b64,
+    )
 
 
 @app.get("/health")
