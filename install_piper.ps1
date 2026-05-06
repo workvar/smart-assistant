@@ -22,56 +22,67 @@ Write-Host "============================================"
 Write-Host "  Piper TTS Setup (Windows)"
 Write-Host "============================================"
 
-# --- [1/4] Install Piper binary ---------------------------------
+# --- Helper: locate piper.exe under a folder, regardless of zip layout ---
+function Find-PiperExe([string]$Root) {
+    if (-not (Test-Path $Root)) { return $null }
+    Get-ChildItem -Path $Root -Filter 'piper.exe' -Recurse -File -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+}
+
+# --- [1/4] Install Piper binary -------------------------------------------
 Write-Host "`n[1/4] Installing Piper binary..."
 
+$piperExe = $null
 $existing = Get-Command piper -ErrorAction SilentlyContinue
 if ($existing) {
-    Write-Host "  Piper already on PATH: $($existing.Source)"
+    $piperExe = Get-Item $existing.Source
+    Write-Host "  Piper already on PATH: $($piperExe.FullName)"
 } else {
+    # If a previous attempt left a partial install, scrub it.
+    if (Test-Path $PiperRoot) {
+        Write-Host "  Removing existing $PiperRoot (clean install)"
+        Remove-Item -Recurse -Force $PiperRoot
+    }
+    New-Item -ItemType Directory -Path $PiperRoot | Out-Null
+
     Write-Host "  -> downloading $PiperRel"
     Invoke-WebRequest -Uri $PiperRel -OutFile $PiperZip -UseBasicParsing
 
-    if (Test-Path $PiperRoot) {
-        Write-Host "  Removing existing $PiperRoot"
-        Remove-Item -Recurse -Force $PiperRoot
-    }
     Write-Host "  -> extracting to $PiperRoot"
     Expand-Archive -Path $PiperZip -DestinationPath $PiperRoot -Force
-    Remove-Item $PiperZip -Force
+    Remove-Item $PiperZip -Force -ErrorAction SilentlyContinue
 
-    # Some releases ship as C:\piper\piper\piper.exe — flatten if so.
-    $nested = Join-Path $PiperRoot 'piper'
-    if ((Test-Path (Join-Path $nested 'piper.exe')) -and -not (Test-Path (Join-Path $PiperRoot 'piper.exe'))) {
-        Get-ChildItem $nested -Force | Move-Item -Destination $PiperRoot -Force
-        Remove-Item $nested -Recurse -Force
-    }
-
-    if (-not (Test-Path (Join-Path $PiperRoot 'piper.exe'))) {
-        throw "piper.exe not found under $PiperRoot — extraction layout unexpected."
+    $piperExe = Find-PiperExe $PiperRoot
+    if (-not $piperExe) {
+        Write-Host "`nContents of ${PiperRoot} (first 30 entries):" -ForegroundColor Yellow
+        Get-ChildItem -Recurse $PiperRoot -ErrorAction SilentlyContinue |
+            Select-Object -First 30 -ExpandProperty FullName | ForEach-Object { Write-Host "  $_" }
+        throw "piper.exe not found anywhere under $PiperRoot — extraction layout unrecognised. Open $PiperRoot in Explorer to see what was unpacked, then rerun."
     }
 }
 
-# --- [2/4] Add Piper to user PATH (persistent) ------------------
-Write-Host "`n[2/4] Adding $PiperRoot to user PATH..."
+# --- [2/4] Add the directory containing piper.exe to user PATH ------------
+$PiperBin = $piperExe.Directory.FullName
+Write-Host "`n[2/4] Adding $PiperBin to user PATH..."
+
 $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
 if ([string]::IsNullOrEmpty($userPath)) { $userPath = '' }
-if ($userPath -notlike "*$PiperRoot*") {
-    $newPath = if ($userPath) { "$userPath;$PiperRoot" } else { $PiperRoot }
+if ($userPath.Split(';') -notcontains $PiperBin) {
+    $newPath = if ($userPath) { "$userPath;$PiperBin" } else { $PiperBin }
     [Environment]::SetEnvironmentVariable('Path', $newPath, 'User')
     Write-Host "  Added (effective in NEW terminals)."
 } else {
     Write-Host "  Already on user PATH."
 }
-# Make this session pick it up too:
-if ($env:Path -notlike "*$PiperRoot*") { $env:Path = "$env:Path;$PiperRoot" }
+# Make this PowerShell session pick it up so the smoke test below works.
+if ($env:Path.Split(';') -notcontains $PiperBin) { $env:Path = "$env:Path;$PiperBin" }
 
 if (-not (Get-Command piper -ErrorAction SilentlyContinue)) {
-    throw "'piper' not on PATH even after update — open a new PowerShell and re-run."
+    throw "'piper' still not on PATH — open a fresh PowerShell window and re-run the smoke test."
 }
 Write-Host "  OK: $((Get-Command piper).Source)"
 
-# --- [3/4] Download voice model ---------------------------------
+# --- [3/4] Download voice model -------------------------------------------
 Write-Host "`n[3/4] Downloading voice model ($VoiceName)..."
 New-Item -ItemType Directory -Force -Path $VoicesDir | Out-Null
 
@@ -87,7 +98,7 @@ function Get-IfMissing([string]$Url, [string]$Dest) {
 Get-IfMissing "$HfBase/$VoiceName.onnx"      (Join-Path $VoicesDir "$VoiceName.onnx")
 Get-IfMissing "$HfBase/$VoiceName.onnx.json" (Join-Path $VoicesDir "$VoiceName.onnx.json")
 
-# --- [4/4] Smoke test -------------------------------------------
+# --- [4/4] Smoke test -----------------------------------------------------
 Write-Host "`n[4/4] Verifying with a synth test..."
 $testWav = Join-Path $env:TEMP 'maya_piper_test.wav'
 "Hello from the Maya server" |
@@ -105,6 +116,7 @@ Write-Host @"
 ============================================
   Piper TTS ready.
 ============================================
+  Binary directory on PATH: $PiperBin
   Voice path (matches config.ini.example):
     voices\$VoiceName.onnx
 
