@@ -23,7 +23,6 @@ import platform
 import sys
 import tempfile
 import time
-import wave
 from pathlib import Path
 
 import threading
@@ -32,20 +31,12 @@ import numpy as np
 import pyaudio
 import requests
 
-# Optional: WebRTC VAD gives much more reliable speech-end detection
-# than an RMS floor under any kind of background noise. Falls back to
-# RMS if the library isn't installed.
-try:
-    import webrtcvad
-    _VAD_AVAILABLE = True
-except ImportError:
-    _VAD_AVAILABLE = False
-
 import phrases
 import tts as tts_engine  # local module: Piper if available, pyttsx3 fallback
 import audio_output
 import easter_eggs
 from audio_cue import WakeCue
+from audio_recorder import AudioRecorder
 from audio_stream import MicrophoneStream
 from led_controller import LEDController
 from media_player import MediaPlayer
@@ -141,138 +132,6 @@ class Speaker:
 
 
 # ---------------------------------------------------------------------------
-# Audio recorder
-# ---------------------------------------------------------------------------
-class AudioRecorder:
-    """Records mic audio until the user has been silent for `silence_duration`
-    seconds, OR until `max_record_seconds` (safety net) — whichever comes
-    first. Speech detection uses WebRTC VAD when available, RMS otherwise.
-    """
-
-    # 20 ms VAD frame; at 16 kHz that's 320 samples = 640 bytes int16.
-    _VAD_FRAME_MS = 20
-    # Require at least this much detected speech before silence is allowed
-    # to end the recording. Stops a single cough or door-slam from passing
-    # for "user spoke and is now done".
-    _MIN_SPEECH_SECONDS = 0.2
-
-    def __init__(self, sample_rate: int, channels: int, chunk_size: int,
-                 silence_threshold: float, silence_duration: float,
-                 max_record_seconds: float, vad_aggressiveness: int = 2):
-        self.sample_rate = sample_rate
-        self.channels = channels
-        self.chunk_size = chunk_size
-        self.silence_threshold = silence_threshold
-        self.silence_duration = silence_duration
-        self.max_record_seconds = max_record_seconds
-
-        self._vad_frame_samples = int(sample_rate * self._VAD_FRAME_MS / 1000)
-        if _VAD_AVAILABLE:
-            self._vad = webrtcvad.Vad(max(0, min(3, vad_aggressiveness)))
-            log.info(
-                f"Speech-end detection: WebRTC VAD "
-                f"(aggressiveness={vad_aggressiveness}, "
-                f"tail-silence={silence_duration:.1f}s)"
-            )
-        else:
-            self._vad = None
-            log.warning(
-                "webrtcvad not installed — falling back to RMS-energy silence "
-                "detection, which misfires under background noise. Install "
-                "with: pip install webrtcvad"
-            )
-
-    # ------------------------------------------------------------------ #
-    # speech / silence classification — one decision per chunk
-    # ------------------------------------------------------------------ #
-    def _is_speech(self, data: bytes) -> bool:
-        if self._vad is not None:
-            return self._is_speech_vad(data)
-        return self._is_speech_rms(data)
-
-    def _is_speech_vad(self, data: bytes) -> bool:
-        """Vote across the 20 ms VAD frames packed into this chunk."""
-        frame_bytes = self._vad_frame_samples * 2  # int16 = 2 bytes
-        n_frames = len(data) // frame_bytes
-        if n_frames == 0:
-            return False
-        votes = 0
-        for i in range(n_frames):
-            f = data[i * frame_bytes : (i + 1) * frame_bytes]
-            if self._vad.is_speech(f, self.sample_rate):
-                votes += 1
-        return votes >= max(1, n_frames // 2)
-
-    def _is_speech_rms(self, data: bytes) -> bool:
-        a = np.frombuffer(data, dtype=np.int16).astype(np.float32)
-        return float(np.sqrt(np.mean(a ** 2))) >= self.silence_threshold
-
-    # ------------------------------------------------------------------ #
-    # main capture loop
-    # ------------------------------------------------------------------ #
-    def record_until_silence(self, stream: pyaudio.Stream) -> bytes:
-        frames: list[bytes] = []
-        chunks_per_sec    = self.sample_rate / self.chunk_size
-        tail_silence      = max(1, int(self.silence_duration * chunks_per_sec))
-        max_chunks        = int(self.max_record_seconds * chunks_per_sec)
-        min_speech_chunks = max(1, int(self._MIN_SPEECH_SECONDS * chunks_per_sec))
-
-        speech_chunks = 0
-        silent_run    = 0
-
-        log.info(f"Recording... (stops {self.silence_duration:.1f}s after you finish)")
-
-        while len(frames) < max_chunks:
-            data = stream.read(self.chunk_size, exception_on_overflow=False)
-            frames.append(data)
-
-            if self._is_speech(data):
-                speech_chunks += 1
-                silent_run = 0
-            elif speech_chunks > 0:
-                # Only count silence AFTER the user has started speaking,
-                # so leading silence doesn't pre-fill the counter.
-                silent_run += 1
-
-            if speech_chunks >= min_speech_chunks and silent_run >= tail_silence:
-                break
-
-        duration = len(frames) / chunks_per_sec
-        log.info(f"Recorded {duration:.1f}s ({len(frames)} chunks)")
-        return b"".join(frames)
-
-    @staticmethod
-    def _normalize(audio_data: bytes) -> bytes:
-        """Peak-normalise to ~-3.5 dBFS before saving.
-
-        Pi mics often capture at low level; Whisper's accuracy drops fast
-        below ~-12 dBFS. Boosting to a consistent target peak gives the
-        decoder the dynamic range it expects without distortion.
-        """
-        samples = np.frombuffer(audio_data, dtype=np.int16).astype(np.float32)
-        if samples.size == 0:
-            return audio_data
-        peak = float(np.max(np.abs(samples)))
-        if peak < 100:           # essentially silent — leave alone
-            return audio_data
-        target = 22000           # ~67% of int16 max → ~-3.5 dBFS headroom
-        gain = min(target / peak, 6.0)   # cap at 6× to avoid blowing up noise
-        if gain <= 1.05:         # already loud enough
-            return audio_data
-        boosted = np.clip(samples * gain, -32768, 32767).astype(np.int16)
-        return boosted.tobytes()
-
-    def save_wav(self, audio_data: bytes, path: str):
-        """Save raw PCM bytes to a WAV file (auto-gain applied)."""
-        audio_data = self._normalize(audio_data)
-        with wave.open(path, "wb") as wf:
-            wf.setnchannels(self.channels)
-            wf.setsampwidth(2)  # 16-bit PCM
-            wf.setframerate(self.sample_rate)
-            wf.writeframes(audio_data)
-
-
-# ---------------------------------------------------------------------------
 # Transcriber (Faster-Whisper — CPU, int8, works on all platforms)
 # ---------------------------------------------------------------------------
 class Transcriber:
@@ -290,11 +149,14 @@ class Transcriber:
     def transcribe(self, wav_path: str):
         """Transcribe audio. Returns text string, or None if language is unsupported."""
         kwargs = dict(
-            beam_size=5,
-            # Internal Silero VAD strips silence + non-speech (e.g. the
-            # wake-cue chirp) before decoding — major accuracy win.
-            vad_filter=True,
-            vad_parameters={"min_silence_duration_ms": 300},
+            # beam_size=1 (greedy) is dramatically faster on Pi-class CPUs
+            # than beam_size=5 with negligible accuracy loss for short
+            # receptionist queries.
+            beam_size=1,
+            # Client-side trim already removes trailing silence, so
+            # Whisper's internal Silero VAD becomes redundant work.
+            # Skipping it shaves several seconds of STT time on the Pi.
+            vad_filter=False,
             # Whisper otherwise carries hidden context across chunks and
             # on short Pi clips this hallucinates words.
             condition_on_previous_text=False,
@@ -711,8 +573,14 @@ def main():
 
                 audio_data = recorder.record_until_silence(stream)
 
-                # End of speech → drop back to idle while we transcribe.
-                led.clear_active()
+                # IMMEDIATE feedback: switch LED to "thinking", speak a
+                # short Checking… phrase, and start the looping thinking
+                # tone — all BEFORE STT begins. Previously the user got
+                # silence + dark LED for the entire transcription window
+                # (often 15-30 s on a Pi), which felt broken.
+                led.set_thinking()
+                speaker.say(phrases.CHECKING[int(time.time()) % len(phrases.CHECKING)])
+                thinking.start()
 
                 suffix = ".wav"
                 with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
@@ -728,16 +596,21 @@ def main():
                         pass  # Windows may lock the file briefly; not critical
 
                 if query_text is None:
+                    thinking.stop()
+                    led.clear_active()
                     speaker.say(phrases.UNSUPPORTED_LANGUAGE)
                     continue
 
                 if not query_text:
+                    thinking.stop()
+                    led.clear_active()
                     speaker.say(phrases.UNCLEAR)
                     continue
 
                 # 2. Easter-egg detection BEFORE the server round-trip.
                 if easter_eggs.is_party(query_text):
                     log.info("Easter egg: PARTY")
+                    thinking.stop()
                     led.set_party()
                     media.play("party")
                     media.wait()
@@ -746,18 +619,16 @@ def main():
 
                 if easter_eggs.is_birthday(query_text):
                     log.info("Easter egg: BIRTHDAY")
+                    thinking.stop()
                     led.set_birthday()
                     media.play("birthday")
                     media.wait()
                     led.clear_active()
                     continue
 
-                # 3. Normal flow → GREEN pulse while waiting on server.
+                # 3. Normal flow → thinking tone keeps playing seamlessly
+                # from the STT phase straight into the server call.
                 log.info(f"Sending query to server: '{query_text}'")
-                speaker.say(phrases.CHECKING[int(time.time()) % len(phrases.CHECKING)])
-
-                led.set_thinking()
-                thinking.start()
                 response = server.ask(query_text)
                 thinking.stop()
                 led.clear_active()
