@@ -65,3 +65,7 @@ voices/
 # Per-device config (paths, device indices, etc). Ship config.example.ini instead.
 config.ini
 config.local.ini
+
+# Pre-rendered phrase WAVs. Generated locally by prerender_voices.sh
+# (each Pi renders its own with its own Piper voice).
+voice_cache/

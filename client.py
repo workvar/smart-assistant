@@ -107,8 +107,24 @@ class Speaker:
         log.info(f"TTS engine initialised: {tts_engine.engine_name()} ({PLATFORM})")
 
     def prerender(self, phrase_list):
-        """Pre-render fixed phrases so subsequent say() calls skip Piper startup."""
-        self._cache.prerender(phrase_list)
+        """Load pre-rendered phrases from the persistent cache.
+
+        Rendering is now done out-of-band by `prerender_voices.py`, so
+        startup just maps phrases → existing WAV files. Phrases that
+        don't yet have a cached file fall through to live TTS at use
+        time — annoying but not fatal. Run `prerender_voices.sh` to
+        regenerate the cache after editing phrases.py.
+        """
+        loaded = self._cache.load_existing(phrase_list)
+        total = sum(1 for p in phrase_list if p)
+        if loaded < total:
+            log.warning(
+                f"Phrase cache incomplete: {loaded}/{total} phrases ready. "
+                f"Missing phrases will use live TTS (slow). "
+                f"Run ./prerender_voices.sh to fix."
+            )
+        else:
+            log.info(f"Phrase cache: {loaded}/{total} phrases ready.")
 
     def say(self, text: str):
         log.info(f"Maya says: {text}")
