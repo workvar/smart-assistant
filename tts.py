@@ -136,5 +136,34 @@ def play_wav_blocking(wav_path) -> None:
         log.warning("aplay not found; cannot play cached WAV %s", wav_path)
 
 
+def play_wav_bytes(data: bytes) -> bool:
+    """Pipe a complete WAV blob into aplay. Used for server-rendered TTS.
+
+    Returns True on success, False if aplay isn't available — callers
+    should then fall back to local synthesis (live `speak()`).
+    """
+    if not data:
+        return False
+    try:
+        proc = subprocess.Popen(
+            _aplay_cmd([]),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except FileNotFoundError:
+        log.warning("aplay not found; cannot play server-rendered WAV.")
+        return False
+    try:
+        assert proc.stdin is not None
+        proc.stdin.write(data)
+        proc.stdin.close()
+        proc.wait()
+    except Exception as e:
+        log.warning(f"play_wav_bytes failed: {e}")
+        return False
+    return True
+
+
 def engine_name() -> str:
     return "piper" if _PIPER_AVAILABLE else "pyttsx3"

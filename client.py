@@ -41,6 +41,7 @@ from audio_stream import MicrophoneStream
 from led_controller import LEDController
 from media_player import MediaPlayer
 from phrase_cache import PhraseCache
+from remote_pipeline import RemotePipeline, RemotePipelineUnavailable
 from server_health import ServerHealthMonitor
 
 # ---------------------------------------------------------------------------
@@ -455,6 +456,10 @@ def main():
     health_section    = cfg["HEALTH"] if cfg.has_section("HEALTH") else {}
     health_interval   = int(health_section.get("check_interval", "600"))  # 10 min
 
+    # Optional [REMOTE] section — controls server-side STT/TTS offload.
+    remote_section    = cfg["REMOTE"] if cfg.has_section("REMOTE") else {}
+    remote_enabled    = remote_section.get("enabled", "true").lower() == "true"
+
     inference_framework = resolve_inference_framework(infer_fw_raw)
 
     # Pre-init PyAudio so we can auto-detect the 3.5mm jack for both the
@@ -511,6 +516,11 @@ def main():
     )
     transcriber = Transcriber(model_size=whisper_size, language=whisper_language)
     server      = MayaServerClient(host=server_host, port=server_port)
+    remote = RemotePipeline(server.base_url) if remote_enabled else None
+    if remote_enabled:
+        log.info("Remote pipeline enabled — STT/TTS will run server-side when reachable.")
+    else:
+        log.info("Remote pipeline disabled — STT/TTS run locally on the Pi.")
     wake_detect = WakeWordDetector(
         model=wake_word_model,
         threshold=wake_word_thresh,
@@ -575,27 +585,58 @@ def main():
 
                 # IMMEDIATE feedback: switch LED to "thinking", speak a
                 # short Checking… phrase, and start the looping thinking
-                # tone — all BEFORE STT begins. Previously the user got
-                # silence + dark LED for the entire transcription window
-                # (often 15-30 s on a Pi), which felt broken.
+                # tone BEFORE STT/LLM begin. Previously the user got
+                # silence + dark LED for the entire transcription window.
                 led.set_thinking()
                 speaker.say(phrases.CHECKING[int(time.time()) % len(phrases.CHECKING)])
                 thinking.start()
 
-                suffix = ".wav"
-                with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+                with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
                     tmp_path = tmp.name
 
                 try:
                     recorder.save_wav(audio_data, tmp_path)
-                    query_text = transcriber.transcribe(tmp_path)
+
+                    # Try the remote thin-client pipeline first: STT + LLM
+                    # + TTS in one round-trip on the strong server box.
+                    # Local Whisper + /query stay as the offline fallback.
+                    query_text = ""
+                    response_text = ""
+                    response_audio = b""
+                    used_remote = False
+                    unsupported = False
+
+                    if remote is not None:
+                        reply = None
+                        try:
+                            reply = remote.ask_audio(tmp_path)
+                        except RemotePipelineUnavailable as e:
+                            log.warning(f"Remote pipeline failed: {e} — falling back to local.")
+                            health.check_now()
+                        if reply is not None:
+                            used_remote = True
+                            unsupported = reply["unsupported_language"]
+                            query_text = reply["transcript"]
+                            response_text = reply["response"]
+                            response_audio = reply["audio_bytes"]
+                            if query_text:
+                                log.info(f"[remote] Transcription: '{query_text}'")
+
+                    if not used_remote:
+                        # Local fallback path. transcribe() returns None
+                        # for unsupported languages.
+                        local_text = transcriber.transcribe(tmp_path)
+                        if local_text is None:
+                            unsupported = True
+                        else:
+                            query_text = local_text
                 finally:
                     try:
                         os.unlink(tmp_path)
                     except OSError:
-                        pass  # Windows may lock the file briefly; not critical
+                        pass
 
-                if query_text is None:
+                if unsupported:
                     thinking.stop()
                     led.clear_active()
                     speaker.say(phrases.UNSUPPORTED_LANGUAGE)
@@ -607,7 +648,7 @@ def main():
                     speaker.say(phrases.UNCLEAR)
                     continue
 
-                # 2. Easter-egg detection BEFORE the server round-trip.
+                # Easter eggs run on the transcript regardless of path.
                 if easter_eggs.is_party(query_text):
                     log.info("Easter egg: PARTY")
                     thinking.stop()
@@ -626,20 +667,22 @@ def main():
                     led.clear_active()
                     continue
 
-                # 3. Normal flow → thinking tone keeps playing seamlessly
-                # from the STT phase straight into the server call.
-                log.info(f"Sending query to server: '{query_text}'")
-                response = server.ask(query_text)
+                # Local fallback path: we still need to fetch the LLM reply.
+                if not used_remote:
+                    log.info(f"Sending query to server: '{query_text}'")
+                    response_text = server.ask(query_text)
+                    if response_text.startswith("Sorry, I cannot reach the Maya server"):
+                        health.check_now()
+
                 thinking.stop()
                 led.clear_active()
 
-                # If the request failed, it counts as an unreachable signal —
-                # poke the health monitor so the LED idle goes RED right away
-                # instead of waiting up to `health_interval` for the next poll.
-                if response.startswith("Sorry, I cannot reach the Maya server"):
-                    health.check_now()
-
-                speaker.say(response)
+                # Prefer server-rendered TTS when present (already mixed,
+                # already on disk over LAN — instant playback).
+                if response_audio and tts_engine.play_wav_bytes(response_audio):
+                    log.info(f"Maya says: {response_text}")
+                else:
+                    speaker.say(response_text)
 
                 log.info("Ready. Listening for wake word...")
 
