@@ -22,7 +22,7 @@ Write-Host "============================================"
 Write-Host "  Piper TTS Setup (Windows)"
 Write-Host "============================================"
 
-# --- Helper: locate piper.exe under a folder, regardless of zip layout ---
+# Helper: locate piper.exe under a folder, regardless of zip layout.
 function Find-PiperExe([string]$Root) {
     if (-not (Test-Path $Root)) { return $null }
     Get-ChildItem -Path $Root -Filter 'piper.exe' -Recurse -File -ErrorAction SilentlyContinue |
@@ -38,9 +38,8 @@ if ($existing) {
     $piperExe = Get-Item $existing.Source
     Write-Host "  Piper already on PATH: $($piperExe.FullName)"
 } else {
-    # If a previous attempt left a partial install, scrub it.
     if (Test-Path $PiperRoot) {
-        Write-Host "  Removing existing $PiperRoot (clean install)"
+        Write-Host "  Removing existing $PiperRoot for a clean install"
         Remove-Item -Recurse -Force $PiperRoot
     }
     New-Item -ItemType Directory -Path $PiperRoot | Out-Null
@@ -54,10 +53,12 @@ if ($existing) {
 
     $piperExe = Find-PiperExe $PiperRoot
     if (-not $piperExe) {
-        Write-Host "`nContents of ${PiperRoot} (first 30 entries):" -ForegroundColor Yellow
+        Write-Host ""
+        Write-Host "Contents of ${PiperRoot} (first 30 entries):" -ForegroundColor Yellow
         Get-ChildItem -Recurse $PiperRoot -ErrorAction SilentlyContinue |
-            Select-Object -First 30 -ExpandProperty FullName | ForEach-Object { Write-Host "  $_" }
-        throw "piper.exe not found anywhere under $PiperRoot — extraction layout unrecognised. Open $PiperRoot in Explorer to see what was unpacked, then rerun."
+            Select-Object -First 30 -ExpandProperty FullName |
+            ForEach-Object { Write-Host "  $_" }
+        throw "piper.exe not found anywhere under $PiperRoot. Extraction layout unrecognised; inspect $PiperRoot in Explorer and rerun."
     }
 }
 
@@ -68,17 +69,23 @@ Write-Host "`n[2/4] Adding $PiperBin to user PATH..."
 $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
 if ([string]::IsNullOrEmpty($userPath)) { $userPath = '' }
 if ($userPath.Split(';') -notcontains $PiperBin) {
-    $newPath = if ($userPath) { "$userPath;$PiperBin" } else { $PiperBin }
+    if ($userPath) {
+        $newPath = "$userPath;$PiperBin"
+    } else {
+        $newPath = $PiperBin
+    }
     [Environment]::SetEnvironmentVariable('Path', $newPath, 'User')
     Write-Host "  Added (effective in NEW terminals)."
 } else {
     Write-Host "  Already on user PATH."
 }
 # Make this PowerShell session pick it up so the smoke test below works.
-if ($env:Path.Split(';') -notcontains $PiperBin) { $env:Path = "$env:Path;$PiperBin" }
+if ($env:Path.Split(';') -notcontains $PiperBin) {
+    $env:Path = "$env:Path;$PiperBin"
+}
 
 if (-not (Get-Command piper -ErrorAction SilentlyContinue)) {
-    throw "'piper' still not on PATH — open a fresh PowerShell window and re-run the smoke test."
+    throw "'piper' still not on PATH. Open a fresh PowerShell window and re-run."
 }
 Write-Host "  OK: $((Get-Command piper).Source)"
 
@@ -88,7 +95,7 @@ New-Item -ItemType Directory -Force -Path $VoicesDir | Out-Null
 
 function Get-IfMissing([string]$Url, [string]$Dest) {
     if ((Test-Path $Dest) -and ((Get-Item $Dest).Length -gt 0)) {
-        Write-Host "  $(Split-Path $Dest -Leaf) already present — skipping."
+        Write-Host "  $(Split-Path $Dest -Leaf) already present, skipping."
     } else {
         Write-Host "  -> $(Split-Path $Dest -Leaf)"
         Invoke-WebRequest -Uri $Url -OutFile $Dest -UseBasicParsing
@@ -108,22 +115,20 @@ if ((Test-Path $testWav) -and ((Get-Item $testWav).Length -gt 0)) {
     $bytes = (Get-Item $testWav).Length
     Write-Host "  OK: produced $bytes-byte WAV at $testWav"
 } else {
-    throw "Piper did not produce a WAV — check the voice file is valid."
+    throw "Piper did not produce a WAV. Check that the voice file is valid."
 }
 
-Write-Host @"
-
-============================================
-  Piper TTS ready.
-============================================
-  Binary directory on PATH: $PiperBin
-  Voice path (matches config.ini.example):
-    voices\$VoiceName.onnx
-
-  Next time you start server.py, the log will show:
-    'Piper TTS ready (voice=$VoiceName.onnx).'
-
-  Test playback:
-    Start-Process $testWav
-============================================
-"@
+Write-Host ""
+Write-Host "============================================"
+Write-Host "  Piper TTS ready."
+Write-Host "============================================"
+Write-Host "  Binary directory on PATH: $PiperBin"
+Write-Host "  Voice path (matches config.ini.example):"
+Write-Host "    voices\$VoiceName.onnx"
+Write-Host ""
+Write-Host "  Next time you start server.py, the log will show:"
+Write-Host "    'Piper TTS ready (voice=$VoiceName.onnx).'"
+Write-Host ""
+Write-Host "  Test playback:"
+Write-Host "    Start-Process $testWav"
+Write-Host "============================================"
