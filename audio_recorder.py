@@ -174,6 +174,52 @@ class AudioRecorder:
 
         return b"".join(trimmed)
 
+    # ------------------------------------------------------------------ #
+    # streaming capture — yields chunks live while detecting end-of-speech
+    # ------------------------------------------------------------------ #
+    def stream_until_silence(self, stream: pyaudio.Stream):
+        """Generator: yield raw int16 PCM chunks as they're captured.
+
+        Stops when end-of-speech is detected (same VAD heuristic as
+        `record_until_silence`) so the WebSocket layer can mirror this
+        directly into the network without buffering the full clip.
+        """
+        chunks_per_sec = self.sample_rate / self.chunk_size
+        window_chunks = max(2, int(self._SILENCE_WINDOW_SECONDS * chunks_per_sec))
+        min_silent_in_window = max(
+            1,
+            int(min(self.silence_duration, self._SILENCE_WINDOW_SECONDS) * chunks_per_sec),
+        )
+        max_chunks = int(self.max_record_seconds * chunks_per_sec)
+        min_speech_chunks = max(1, int(self._MIN_SPEECH_SECONDS * chunks_per_sec))
+
+        recent: Deque[bool] = deque(maxlen=window_chunks)
+        speech_chunks = 0
+        n = 0
+
+        log.info(
+            f"Streaming mic... (stops after ~{self.silence_duration:.1f}s of "
+            f"silence in a {self._SILENCE_WINDOW_SECONDS:.1f}s window)"
+        )
+
+        while n < max_chunks:
+            data = stream.read(self.chunk_size, exception_on_overflow=False)
+            is_sp = self._is_speech(data)
+            recent.append(is_sp)
+            if is_sp:
+                speech_chunks += 1
+            yield data
+            n += 1
+
+            if speech_chunks >= min_speech_chunks and len(recent) == recent.maxlen:
+                silent = sum(1 for v in recent if not v)
+                if silent >= min_silent_in_window and silent >= int(
+                    self._SILENCE_RATIO * window_chunks
+                ):
+                    break
+
+        log.info(f"Streamed {n / chunks_per_sec:.1f}s ({n} chunks)")
+
     def _trim_trailing_silence(
         self,
         frames: list[bytes],

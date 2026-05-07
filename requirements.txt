@@ -39,6 +39,10 @@ pyttsx3>=2.90
 # HTTP client
 requests>=2.31.0
 
+# WebSocket client — used by the streaming pipeline (live duplex audio
+# over /ws/converse). Falls back to /ask_audio if not installed.
+websocket-client>=1.7.0
+
 # Voice Activity Detection — used to stop recording promptly when the
 # user pauses. Without it the recorder falls back to RMS-energy silence
 # detection, which misfires under any background noise and makes Maya

@@ -1,0 +1,195 @@
+"""
+Full-duplex streaming pipeline (Pi side).
+
+Connects to the server's /ws/converse WebSocket and runs:
+  1. send `start` JSON,
+  2. stream mic chunks as they arrive (no full-clip buffering),
+  3. send `end_of_speech` once VAD says the user is done,
+  4. receive transcript JSON, then a stream of raw PCM audio chunks
+     that are fed straight to a queue-driven PyAudio output, plus a
+     final `audio_end` JSON with the full text reply.
+
+Why this matters: the previous /ask_audio path waited until recording
+finished before doing anything, then waited again for the LLM, then
+again for TTS. The user heard nothing until all three steps had
+completed. Here, the server starts speaking the first sentence while
+the LLM is still generating the next — same shape as the realtime
+APIs from OpenAI/Google/etc.
+
+Falls back gracefully: a `StreamingUnavailable` is raised when the
+server doesn't support /ws/converse or the network drops, and the
+caller switches to the existing RemotePipeline (/ask_audio) path.
+"""
+from __future__ import annotations
+
+import json
+import logging
+from typing import Optional, TypedDict
+
+import pyaudio
+
+try:
+    import websocket  # from `websocket-client`
+except ImportError:  # pragma: no cover - dependency check
+    websocket = None  # type: ignore[assignment]
+
+from streaming_player import StreamingPlayer
+
+log = logging.getLogger("maya-client")
+
+
+class StreamingReply(TypedDict):
+    transcript: str
+    response: str
+    language: str
+    unsupported_language: bool
+    unclear: bool
+
+
+class StreamingUnavailable(Exception):
+    """Raised when the streaming endpoint is unreachable or rejects us.
+    Caller should drop back to the legacy /ask_audio batch path."""
+
+
+class StreamingPipeline:
+    """One conversation turn over a fresh WebSocket connection.
+
+    Per-turn connections (rather than a long-lived socket) keep the
+    server stateless across utterances and make any mid-call failure
+    look like a normal connect error to the next turn.
+    """
+
+    def __init__(
+        self,
+        base_url: str,
+        pa: pyaudio.PyAudio,
+        output_device_index: int = -1,
+        connect_timeout: float = 5.0,
+    ):
+        if websocket is None:
+            raise StreamingUnavailable(
+                "websocket-client not installed; pip install websocket-client"
+            )
+        # http(s) → ws(s)
+        scheme = "wss" if base_url.startswith("https://") else "ws"
+        host = base_url.split("://", 1)[-1].rstrip("/")
+        self.url = f"{scheme}://{host}/ws/converse"
+        self.pa = pa
+        self.output_device_index = output_device_index
+        self.connect_timeout = connect_timeout
+
+    # ------------------------------------------------------------------ #
+    def converse(
+        self,
+        mic_chunks,
+        session_id: Optional[str] = None,
+        on_transcript=None,
+    ) -> StreamingReply:
+        """Run one full duplex turn.
+
+        Args:
+          mic_chunks: iterable of int16 mono 16 kHz PCM `bytes` from the
+                      mic. Iteration ends when the recorder's VAD says
+                      the user is done — at that point we send
+                      `end_of_speech` and switch to receive mode.
+          session_id: optional session id to keep multi-turn LLM history.
+          on_transcript: optional callback fired the moment the server
+                      returns the transcript (lets the UI/LED switch
+                      from "thinking" to "speaking" before audio plays).
+        """
+        try:
+            ws = websocket.create_connection(self.url, timeout=self.connect_timeout)
+        except Exception as e:  # noqa: BLE001
+            raise StreamingUnavailable(f"connect failed: {e}") from e
+
+        ws.settimeout(60.0)
+        player: Optional[StreamingPlayer] = None
+        result: StreamingReply = {
+            "transcript": "",
+            "response": "",
+            "language": "",
+            "unsupported_language": False,
+            "unclear": False,
+        }
+
+        try:
+            ws.send(json.dumps({"type": "start", "session_id": session_id}))
+
+            # ---- Phase 1: stream mic frames up ----
+            for chunk in mic_chunks:
+                ws.send_binary(chunk)
+
+            # ---- Phase 2: tell the server we're done & receive ----
+            ws.send(json.dumps({"type": "end_of_speech"}))
+
+            while True:
+                opcode, data = ws.recv_data()
+                if opcode == websocket.ABNF.OPCODE_TEXT:
+                    msg = json.loads(data.decode("utf-8") if isinstance(data, bytes) else data)
+                    t = msg.get("type")
+                    if t == "transcript":
+                        result["transcript"] = msg.get("text", "")
+                        result["language"] = msg.get("language", "")
+                        if on_transcript:
+                            try:
+                                on_transcript(result["transcript"])
+                            except Exception:
+                                log.debug("on_transcript callback raised", exc_info=True)
+                    elif t == "audio_start":
+                        rate = int(msg.get("sample_rate", 22050))
+                        player = StreamingPlayer(
+                            self.pa,
+                            sample_rate=rate,
+                            output_device_index=self.output_device_index,
+                        )
+                        player.start()
+                    elif t == "audio_end":
+                        result["response"] = msg.get("response", "")
+                        if player:
+                            player.end()
+                            player.join()
+                        break
+                    elif t == "unsupported_language":
+                        result["unsupported_language"] = True
+                        break
+                    elif t == "unclear":
+                        result["unclear"] = True
+                        break
+                    elif t == "error":
+                        raise StreamingUnavailable(
+                            f"server error: {msg.get('message')}"
+                        )
+                    else:
+                        log.warning(f"[ws] unknown message type: {t}")
+
+                elif opcode == websocket.ABNF.OPCODE_BINARY:
+                    if player is not None:
+                        player.feed(data)
+                    else:
+                        log.warning("[ws] received audio before audio_start")
+
+                elif opcode in (
+                    websocket.ABNF.OPCODE_CLOSE,
+                    websocket.ABNF.OPCODE_PING,
+                    websocket.ABNF.OPCODE_PONG,
+                ):
+                    if opcode == websocket.ABNF.OPCODE_CLOSE:
+                        break
+
+        except StreamingUnavailable:
+            if player:
+                player.stop()
+                player.join(timeout=2.0)
+            raise
+        except Exception as e:  # noqa: BLE001
+            if player:
+                player.stop()
+                player.join(timeout=2.0)
+            raise StreamingUnavailable(f"ws turn failed: {e}") from e
+        finally:
+            try:
+                ws.close()
+            except Exception:
+                pass
+
+        return result

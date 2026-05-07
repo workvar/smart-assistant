@@ -38,11 +38,13 @@ import easter_eggs
 from audio_cue import WakeCue
 from audio_recorder import AudioRecorder
 from audio_stream import MicrophoneStream
+from interrupt import speak_with_interrupt
 from led_controller import LEDController
 from media_player import MediaPlayer
 from phrase_cache import PhraseCache
 from remote_pipeline import RemotePipeline, RemotePipelineUnavailable
 from server_health import ServerHealthMonitor
+from streaming_pipeline import StreamingPipeline, StreamingUnavailable
 
 # ---------------------------------------------------------------------------
 # Platform detection
@@ -459,6 +461,9 @@ def main():
     # Optional [REMOTE] section — controls server-side STT/TTS offload.
     remote_section    = cfg["REMOTE"] if cfg.has_section("REMOTE") else {}
     remote_enabled    = remote_section.get("enabled", "true").lower() == "true"
+    # Streaming uses a WebSocket so audio plays as it's generated. Defaults
+    # ON when remote is enabled — falls back to /ask_audio batch automatically.
+    streaming_enabled = remote_section.get("streaming", "true").lower() == "true"
 
     inference_framework = resolve_inference_framework(infer_fw_raw)
 
@@ -517,6 +522,16 @@ def main():
     transcriber = Transcriber(model_size=whisper_size, language=whisper_language)
     server      = MayaServerClient(host=server_host, port=server_port)
     remote = RemotePipeline(server.base_url) if remote_enabled else None
+    streamer: StreamingPipeline | None = None
+    if remote_enabled and streaming_enabled:
+        try:
+            streamer = StreamingPipeline(
+                server.base_url, pa, output_device_index=output_dev_index
+            )
+            log.info("Streaming pipeline enabled — live audio over WebSocket.")
+        except StreamingUnavailable as e:
+            log.warning(f"Streaming unavailable ({e}); using batch /ask_audio instead.")
+            streamer = None
     if remote_enabled:
         log.info("Remote pipeline enabled — STT/TTS will run server-side when reachable.")
     else:
@@ -564,22 +579,83 @@ def main():
 
     debug_audio = os.environ.get("MAYA_DEBUG_AUDIO") == "1"
     chunk_count = 0
+    # Set to True when the user interrupts mid-response with the wake
+    # word — skips one round of wake-word listening so we go straight
+    # back into recording the next query.
+    trigger_now = False
 
     try:
         while True:
-            raw_chunk   = stream.read(chunk_size, exception_on_overflow=False)
-            audio_array = np.frombuffer(raw_chunk, dtype=np.int16)
+            if trigger_now:
+                trigger_now = False
+                triggered = True
+            else:
+                raw_chunk   = stream.read(chunk_size, exception_on_overflow=False)
+                audio_array = np.frombuffer(raw_chunk, dtype=np.int16)
 
-            if debug_audio:
-                chunk_count += 1
-                if chunk_count % 25 == 0:  # ~every 2s
-                    rms = np.sqrt(np.mean(audio_array.astype(np.float32) ** 2))
-                    log.info(f"[debug] audio RMS={rms:.1f}")
+                if debug_audio:
+                    chunk_count += 1
+                    if chunk_count % 25 == 0:  # ~every 2s
+                        rms = np.sqrt(np.mean(audio_array.astype(np.float32) ** 2))
+                        log.info(f"[debug] audio RMS={rms:.1f}")
 
-            if wake_detect.process(audio_array, debug=debug_audio):
+                triggered = wake_detect.process(audio_array, debug=debug_audio)
+
+            if triggered:
                 # 1. Quick non-blocking chirp + BLUE LED while we record.
                 wake_cue.play_async()
                 led.set_listening()
+
+                # ---- Streaming path: live duplex over WebSocket ----
+                # Mic frames flow up while we capture, server starts
+                # speaking the reply while the LLM is still generating.
+                # Falls through to the batch path on any failure.
+                if streamer is not None:
+                    try:
+                        def _on_transcript(text: str):
+                            # As soon as we have text, switch LED from
+                            # "listening" to "thinking" briefly; the
+                            # streamed audio overtakes within ~200ms.
+                            led.set_thinking()
+                            log.info(f"[stream] Transcription: '{text}'")
+
+                        reply = streamer.converse(
+                            mic_chunks=recorder.stream_until_silence(stream),
+                            on_transcript=_on_transcript,
+                        )
+
+                        if reply["unsupported_language"]:
+                            led.clear_active()
+                            speaker.say(phrases.UNSUPPORTED_LANGUAGE)
+                            continue
+                        if reply["unclear"] or not reply["transcript"]:
+                            led.clear_active()
+                            speaker.say(phrases.UNCLEAR)
+                            continue
+
+                        query_text = reply["transcript"]
+
+                        # Easter eggs still apply to the streamed transcript.
+                        if easter_eggs.is_party(query_text):
+                            log.info("Easter egg: PARTY")
+                            led.set_party(); media.play("party"); media.wait()
+                            led.clear_active()
+                            continue
+                        if easter_eggs.is_birthday(query_text):
+                            log.info("Easter egg: BIRTHDAY")
+                            led.set_birthday(); media.play("birthday"); media.wait()
+                            led.clear_active()
+                            continue
+
+                        led.clear_active()
+                        log.info(f"Maya says: {reply['response']}")
+                        log.info("Ready. Listening for wake word...")
+                        continue
+
+                    except StreamingUnavailable as e:
+                        log.warning(f"Streaming failed ({e}); using /ask_audio fallback.")
+                        health.check_now()
+                        # fall through to batch path below
 
                 audio_data = recorder.record_until_silence(stream)
 
@@ -678,11 +754,29 @@ def main():
                 led.clear_active()
 
                 # Prefer server-rendered TTS when present (already mixed,
-                # already on disk over LAN — instant playback).
-                if response_audio and tts_engine.play_wav_bytes(response_audio):
-                    log.info(f"Maya says: {response_text}")
-                else:
-                    speaker.say(response_text)
+                # already on disk over LAN — instant playback). Both
+                # paths are wrapped in `speak_with_interrupt` so the
+                # wake word can cut Maya off mid-response.
+                def _speak_response():
+                    if response_audio and tts_engine.play_wav_bytes(response_audio):
+                        log.info(f"Maya says: {response_text}")
+                    else:
+                        speaker.say(response_text)
+
+                was_interrupted = speak_with_interrupt(
+                    _speak_response,
+                    stream,
+                    wake_detect,
+                    chunk_size,
+                    debug=debug_audio,
+                )
+
+                if was_interrupted:
+                    # User said the wake word mid-response — skip the
+                    # idle wake-listen and re-enter the record path on
+                    # the next loop iteration.
+                    trigger_now = True
+                    continue
 
                 log.info("Ready. Listening for wake word...")
 

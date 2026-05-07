@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import shutil
 import subprocess
+import threading
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -23,6 +24,57 @@ _PIPER_AVAILABLE = bool(_PIPER_BIN) and _VOICE_PATH.exists()
 # ALSA device used by every aplay call. Empty = system default.
 # Set via `set_aplay_device("plughw:1,0")` (find names with: aplay -l).
 _aplay_device: str = ""
+
+# ---------------------------------------------------------------------------
+# Active-playback registry — used by `stop_playback()` to interrupt mid-utter
+# when the wake word fires during TTS.
+# ---------------------------------------------------------------------------
+_active_lock = threading.Lock()
+_active_procs: list[subprocess.Popen] = []
+
+
+def _register(proc: subprocess.Popen) -> None:
+    with _active_lock:
+        _active_procs.append(proc)
+
+
+def _unregister(proc: subprocess.Popen) -> None:
+    with _active_lock:
+        try:
+            _active_procs.remove(proc)
+        except ValueError:
+            pass
+
+
+def stop_playback() -> None:
+    """Terminate any in-flight TTS playback subprocesses immediately.
+
+    Called by the wake-word interrupt path so Maya can be cut off
+    mid-sentence the moment the user calls her again.
+    """
+    with _active_lock:
+        procs = list(_active_procs)
+        _active_procs.clear()
+    for p in procs:
+        try:
+            p.terminate()
+        except Exception:
+            pass
+    for p in procs:
+        try:
+            p.wait(timeout=0.5)
+        except Exception:
+            try:
+                p.kill()
+            except Exception:
+                pass
+    # Best-effort stop for the pyttsx3 fallback path.
+    global _pyttsx_engine
+    if _pyttsx_engine is not None:
+        try:
+            _pyttsx_engine.stop()
+        except Exception:
+            pass
 
 
 def set_aplay_device(device: str) -> None:
@@ -57,11 +109,21 @@ def _speak_piper(text: str) -> None:
         stdin=piper.stdout,
         stderr=subprocess.DEVNULL,
     )
-    assert piper.stdin is not None
-    piper.stdin.write(text.encode())
-    piper.stdin.close()
-    aplay.wait()
-    piper.wait()
+    _register(piper)
+    _register(aplay)
+    try:
+        assert piper.stdin is not None
+        try:
+            piper.stdin.write(text.encode())
+            piper.stdin.close()
+        except (BrokenPipeError, OSError):
+            # Playback was interrupted (stop_playback killed the chain).
+            pass
+        aplay.wait()
+        piper.wait()
+    finally:
+        _unregister(piper)
+        _unregister(aplay)
 
 
 # ---------- pyttsx3 fallback ----------
@@ -124,16 +186,26 @@ def synthesize_to_wav(text: str, output_path) -> bool:
 
 
 def play_wav_blocking(wav_path) -> None:
-    """Play a WAV file via aplay (blocking). No-op if aplay is missing."""
+    """Play a WAV file via aplay (blocking). No-op if aplay is missing.
+
+    Uses Popen + wait (instead of subprocess.run) so the process can be
+    registered with the playback registry and killed by stop_playback()
+    when the wake-word interrupt fires mid-phrase.
+    """
     try:
-        subprocess.run(
+        proc = subprocess.Popen(
             _aplay_cmd([str(wav_path)]),
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            check=False,
         )
     except FileNotFoundError:
         log.warning("aplay not found; cannot play cached WAV %s", wav_path)
+        return
+    _register(proc)
+    try:
+        proc.wait()
+    finally:
+        _unregister(proc)
 
 
 def play_wav_bytes(data: bytes) -> bool:
@@ -154,14 +226,21 @@ def play_wav_bytes(data: bytes) -> bool:
     except FileNotFoundError:
         log.warning("aplay not found; cannot play server-rendered WAV.")
         return False
+    _register(proc)
     try:
         assert proc.stdin is not None
-        proc.stdin.write(data)
-        proc.stdin.close()
+        try:
+            proc.stdin.write(data)
+            proc.stdin.close()
+        except (BrokenPipeError, OSError):
+            # Playback was interrupted (stop_playback killed aplay).
+            pass
         proc.wait()
     except Exception as e:
         log.warning(f"play_wav_bytes failed: {e}")
         return False
+    finally:
+        _unregister(proc)
     return True
 
 
