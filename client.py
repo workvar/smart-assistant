@@ -768,6 +768,7 @@ def main():
                     stream,
                     wake_detect,
                     chunk_size,
+                    sample_rate=sample_rate,
                     debug=debug_audio,
                 )
 
