@@ -5,7 +5,7 @@ set -e
 
 cd "$(dirname "$0")"
 
-DEFAULT_MODEL="timHan/llama3.2korean3B4QKM"
+DEFAULT_MODEL="gemma3:4b"
 CONFIG="config.ini"
 
 if [ -f "$CONFIG" ]; then

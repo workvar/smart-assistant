@@ -12,7 +12,7 @@ host = localhost
 # Default Ollama port
 port = 11434
 # The exact model name as it appears in `ollama list`
-model = timHan/llama3.2korean3B4QKM
+model = gemma3:4b
 
 [SERVER]
 # Address this server should bind to

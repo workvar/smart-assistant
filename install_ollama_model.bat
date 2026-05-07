@@ -5,7 +5,7 @@ REM ============================================================
 setlocal enabledelayedexpansion
 cd /d "%~dp0"
 
-set DEFAULT_MODEL=timHan/llama3.2korean3B4QKM
+set DEFAULT_MODEL=gemma3:4b
 set MODEL=%DEFAULT_MODEL%
 
 REM Parse config.ini with Python (avoids fragile batch INI parsing).

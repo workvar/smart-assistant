@@ -5,7 +5,7 @@ Maya AI Receptionist - Server
 A FastAPI server that:
   - Accepts text queries from Raspberry Pi clients
   - Enriches them with college context as a system prompt
-  - Forwards them to an Ollama LLM (timHan/llama3.2korean3B4QKM)
+  - Forwards them to an Ollama LLM (default: gemma3:4b)
   - Returns the response
 
 Usage:
