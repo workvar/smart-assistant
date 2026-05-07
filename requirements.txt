@@ -5,6 +5,11 @@
 fastapi==0.111.0
 uvicorn[standard]==0.30.1
 
+# WebSocket support for the live streaming endpoint /ws/converse.
+# (uvicorn[standard] already pulls websockets in, but pinning it here
+# makes the dependency explicit so it isn't accidentally dropped.)
+websockets>=12.0
+
 # Multipart parser — required by /ask_audio for WAV uploads.
 python-multipart>=0.0.9
 

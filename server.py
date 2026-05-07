@@ -36,6 +36,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 import asr
+import streaming  # WebSocket /ws/converse router
+import streaming_tts
 import tts as server_tts
 
 # ---------------------------------------------------------------------------
@@ -163,6 +165,7 @@ async def lifespan(app: FastAPI):
     # Heavy lifting that previously ran on the Pi: load Whisper + Piper.
     asr.init(model_size=WHISPER_MODEL, language=WHISPER_LANG)
     server_tts.init(voice_path=TTS_VOICE_PATH)
+    streaming_tts.init(voice_path=TTS_VOICE_PATH)
     yield
     log.info("Maya server shutting down.")
 
@@ -226,6 +229,59 @@ async def run_llm(query: str, session_id: Optional[str]) -> tuple[str, str]:
 
 
 # ---------------------------------------------------------------------------
+# Streaming LLM helper — async generator yielding tokens as they arrive.
+# Used by the WebSocket /ws/converse path so TTS can start speaking the
+# first sentence while later sentences are still being generated.
+# ---------------------------------------------------------------------------
+async def run_llm_stream(query: str, session_id: Optional[str]):
+    sid = session_id or str(uuid.uuid4())
+    history = conversation_history[sid]
+
+    messages = [{"role": "system", "content": system_prompt}]
+    messages.extend(list(history))
+    messages.append({"role": "user", "content": query})
+
+    log.info(f"[{sid[:8]}] (stream) Query: '{query}' (history: {len(history)} msgs)")
+
+    payload = {
+        "model": OLLAMA_MODEL,
+        "messages": messages,
+        "stream": True,
+        "options": {"temperature": 0.7, "top_p": 0.9, "num_predict": 200},
+    }
+
+    answer_parts: list[str] = []
+    try:
+        async with httpx.AsyncClient(timeout=90.0) as client:
+            async with client.stream("POST", OLLAMA_URL, json=payload) as resp:
+                resp.raise_for_status()
+                async for line in resp.aiter_lines():
+                    if not line:
+                        continue
+                    try:
+                        data = __import__("json").loads(line)
+                    except Exception:
+                        continue
+                    chunk = (data.get("message") or {}).get("content", "")
+                    if chunk:
+                        answer_parts.append(chunk)
+                        yield chunk
+                    if data.get("done"):
+                        break
+    except httpx.ConnectError:
+        log.error(f"[stream] Cannot connect to Ollama at {OLLAMA_URL}")
+        yield " I cannot reach the language model right now."
+    except httpx.TimeoutException:
+        log.error("[stream] Ollama timed out.")
+        yield " The model timed out. Please try again."
+
+    answer = "".join(answer_parts).strip() or "I'm sorry, I couldn't generate a response."
+    history.append({"role": "user", "content": query})
+    history.append({"role": "assistant", "content": answer})
+    log.info(f"[{sid[:8]}] (stream) Response: '{answer[:80]}{'...' if len(answer) > 80 else ''}'")
+
+
+# ---------------------------------------------------------------------------
 # FastAPI app
 # ---------------------------------------------------------------------------
 app = FastAPI(
@@ -241,6 +297,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# WebSocket streaming endpoint — full-duplex live audio.
+app.include_router(streaming.router)
 
 
 # ---------------------------------------------------------------------------

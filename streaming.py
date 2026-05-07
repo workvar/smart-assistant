@@ -1,0 +1,174 @@
+"""
+Full-duplex streaming endpoint: /ws/converse
+
+Protocol (text JSON + binary frames):
+
+  Pi → Server
+    {"type":"start", "session_id":"..."}        once at the start
+    <binary>                                    int16 mono PCM @ 16 kHz
+    {"type":"end_of_speech"}                    Pi VAD says user is done
+    {"type":"stop"}                             tear down
+
+  Server → Pi
+    {"type":"transcript","text":"...","language":"en"}
+    {"type":"audio_start","sample_rate":22050}
+    <binary>                                    int16 mono PCM @ 22050
+    ...
+    {"type":"audio_end","response":"..."}       full LLM text for logs
+    {"type":"unsupported_language"}             for non-en/hi clips
+    {"type":"unclear"}                          empty / silent transcript
+    {"type":"error","message":"..."}            anything fatal
+
+The Pi plays each binary chunk as soon as it arrives, so the user
+hears Maya start speaking while the LLM is still generating the rest
+of the sentence.
+"""
+from __future__ import annotations
+
+import io
+import json
+import logging
+import re
+import wave
+from typing import Optional
+
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+
+import asr
+import streaming_tts
+
+log = logging.getLogger("maya-server")
+
+router = APIRouter()
+
+# Sentence-end punctuation that flushes the LLM token buffer to TTS.
+# Hindi danda (।) included so Hinglish replies still chunk naturally.
+_SENTENCE_END = re.compile(r"[.!?।\n]")
+# Don't synthesise tiny fragments — wait for at least this many chars
+# unless the LLM is fully done.
+_MIN_FLUSH_CHARS = 12
+
+
+def _pcm_to_wav_bytes(pcm: bytes, rate: int = 16000) -> bytes:
+    """Wrap raw int16 mono PCM as an in-memory WAV blob for asr.transcribe_bytes()."""
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(rate)
+        wf.writeframes(pcm)
+    return buf.getvalue()
+
+
+@router.websocket("/ws/converse")
+async def converse(ws: WebSocket):
+    # Imported lazily so a missing httpx in dev doesn't break import-time.
+    from server import run_llm_stream  # noqa: WPS433
+
+    await ws.accept()
+    log.info("[ws] client connected")
+
+    pcm_buf = bytearray()
+    session_id: Optional[str] = None
+
+    try:
+        while True:
+            msg = await ws.receive()
+
+            # Receive can be bytes, text, or a disconnect.
+            if msg.get("type") == "websocket.disconnect":
+                break
+
+            if (data := msg.get("bytes")) is not None:
+                pcm_buf.extend(data)
+                continue
+
+            if (text := msg.get("text")) is None:
+                continue
+
+            try:
+                payload = json.loads(text)
+            except json.JSONDecodeError:
+                await ws.send_json({"type": "error", "message": "invalid json"})
+                continue
+
+            kind = payload.get("type")
+            if kind == "start":
+                session_id = payload.get("session_id")
+                pcm_buf.clear()
+                log.info(f"[ws] start session={session_id}")
+
+            elif kind == "end_of_speech":
+                if not asr.is_ready():
+                    await ws.send_json({"type": "error", "message": "asr not ready"})
+                    continue
+                if not pcm_buf:
+                    await ws.send_json({"type": "unclear"})
+                    continue
+
+                wav_bytes = _pcm_to_wav_bytes(bytes(pcm_buf), rate=16000)
+                pcm_buf.clear()
+
+                transcript, lang = asr.transcribe_bytes(wav_bytes)
+                if transcript is None:
+                    await ws.send_json({"type": "unsupported_language", "language": lang})
+                    continue
+                if not transcript.strip():
+                    await ws.send_json({"type": "unclear", "language": lang})
+                    continue
+
+                await ws.send_json(
+                    {"type": "transcript", "text": transcript, "language": lang}
+                )
+
+                # Stream LLM tokens; flush sentence-by-sentence to Piper.
+                await ws.send_json(
+                    {"type": "audio_start", "sample_rate": streaming_tts.SAMPLE_RATE}
+                )
+
+                full_response = ""
+                sentence: list[str] = []
+
+                async def flush(force: bool = False):
+                    """Synthesise the buffered sentence and stream PCM out."""
+                    text_chunk = "".join(sentence)
+                    if not text_chunk.strip():
+                        sentence.clear()
+                        return
+                    if not force and len(text_chunk) < _MIN_FLUSH_CHARS:
+                        return
+                    sentence.clear()
+                    for pcm in streaming_tts.synthesize_stream(text_chunk):
+                        await ws.send_bytes(pcm)
+
+                async for token in run_llm_stream(transcript, session_id):
+                    full_response += token
+                    sentence.append(token)
+                    if _SENTENCE_END.search(token):
+                        await flush(force=False)
+
+                await flush(force=True)
+                await ws.send_json({"type": "audio_end", "response": full_response})
+
+            elif kind == "stop":
+                log.info("[ws] client requested stop")
+                break
+
+            else:
+                await ws.send_json(
+                    {"type": "error", "message": f"unknown type {kind!r}"}
+                )
+
+    except WebSocketDisconnect:
+        log.info("[ws] client disconnected")
+    except Exception as e:  # noqa: BLE001
+        log.exception(f"[ws] handler error: {e}")
+        try:
+            await ws.send_json({"type": "error", "message": str(e)})
+        except Exception:
+            pass
+    finally:
+        try:
+            await ws.close()
+        except Exception:
+            pass
