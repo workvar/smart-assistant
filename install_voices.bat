@@ -13,7 +13,9 @@ cd /d "%~dp0"
 if not exist "voices" mkdir "voices"
 
 set KOKORO_BASE=https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0
-set PIPER_HI_BASE=https://huggingface.co/rhasspy/piper-voices/resolve/main/hi/hi_IN/pratham/medium
+REM Hindi female voice (priyamvada). Was male pratham — switched so both
+REM English (Kokoro af_heart) and Hindi share a female voice.
+set PIPER_HI_BASE=https://huggingface.co/rhasspy/piper-voices/resolve/main/hi/hi_IN/priyamvada/medium
 
 where curl >nul 2>&1
 if errorlevel 1 (
@@ -30,10 +32,10 @@ call :fetch "%KOKORO_BASE%/voices-v1.0.bin"  "voices\voices-v1.0.bin"
 if errorlevel 1 goto :fail
 
 echo.
-echo Downloading Piper Hindi voice (hi_IN-pratham-medium) ...
-call :fetch "%PIPER_HI_BASE%/hi_IN-pratham-medium.onnx"      "voices\hi_IN-pratham-medium.onnx"
+echo Downloading Piper Hindi voice (hi_IN-priyamvada-medium, female) ...
+call :fetch "%PIPER_HI_BASE%/hi_IN-priyamvada-medium.onnx"      "voices\hi_IN-priyamvada-medium.onnx"
 if errorlevel 1 goto :fail
-call :fetch "%PIPER_HI_BASE%/hi_IN-pratham-medium.onnx.json" "voices\hi_IN-pratham-medium.onnx.json"
+call :fetch "%PIPER_HI_BASE%/hi_IN-priyamvada-medium.onnx.json" "voices\hi_IN-priyamvada-medium.onnx.json"
 if errorlevel 1 goto :fail
 
 echo.

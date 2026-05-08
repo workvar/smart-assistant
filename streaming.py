@@ -35,6 +35,7 @@ from typing import Optional
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 import asr
+import easter_eggs
 import streaming_tts
 
 log = logging.getLogger("maya-server")
@@ -120,6 +121,21 @@ async def converse(ws: WebSocket):
                 await ws.send_json(
                     {"type": "transcript", "text": transcript, "language": lang}
                 )
+
+                # Easter-egg short-circuit: the Pi has a local handler
+                # for these phrases (party.mp3 / birthday.wav / DJ
+                # mode), so calling Gemma + TTS would just be wasted
+                # work. Tell the Pi which handler to run and skip the
+                # rest of this turn.
+                egg = easter_eggs.detect(transcript)
+                if egg:
+                    log.info(
+                        f"[ws] easter egg matched ({egg!r}) — skipping LLM/TTS."
+                    )
+                    await ws.send_json(
+                        {"type": "easter_egg", "kind": egg, "text": transcript}
+                    )
+                    continue
 
                 # Stream LLM tokens; flush sentence-by-sentence to Piper.
                 await ws.send_json(

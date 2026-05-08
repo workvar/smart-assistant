@@ -36,6 +36,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 import asr
+import easter_eggs
 import streaming  # WebSocket /ws/converse router
 import streaming_tts
 import tts as server_tts
@@ -80,7 +81,9 @@ WHISPER_LANG = WHISPER_SECTION.get("language", "en")
 # with a Devanagari voice file.
 TTS_SECTION = cfg["TTS"] if cfg.has_section("TTS") else {}
 TTS_VOICE_PATH = TTS_SECTION.get("voice_path", "voices/en_US-amy-medium.onnx")
-TTS_VOICE_PATH_HI = TTS_SECTION.get("voice_path_hi", "voices/hi_IN-pratham-medium.onnx")
+TTS_VOICE_PATH_HI = TTS_SECTION.get(
+    "voice_path_hi", "voices/hi_IN-priyamvada-medium.onnx"
+)
 TTS_KOKORO_MODEL = TTS_SECTION.get("kokoro_model", "voices/kokoro-v1.0.onnx")
 TTS_KOKORO_VOICES = TTS_SECTION.get("kokoro_voices", "voices/voices-v1.0.bin")
 TTS_KOKORO_VOICE = TTS_SECTION.get("kokoro_voice", "af_heart")
@@ -374,6 +377,11 @@ class AudioQueryResponse(BaseModel):
     # Base64-encoded WAV of the spoken response. Empty when server-side
     # TTS is disabled — clients should fall back to local TTS.
     audio_b64: str
+    # Set to one of "party" / "birthday" / "dj" when the transcript
+    # matched a local Pi-side handler. The server skips the LLM and
+    # TTS in that case; the Pi runs its own handler. Empty for normal
+    # queries.
+    easter_egg: str = ""
 
 
 @app.post("/ask_audio", response_model=AudioQueryResponse)
@@ -402,6 +410,20 @@ async def handle_audio_query(
         return AudioQueryResponse(
             transcript="", response="", language=lang,
             session_id=session_id or str(uuid.uuid4()), audio_b64="",
+        )
+
+    # Easter-egg short-circuit: skip the LLM and TTS entirely; the Pi
+    # has a local handler that plays the matching media file.
+    egg = easter_eggs.detect(transcript)
+    if egg:
+        log.info(f"easter egg matched ({egg!r}) — skipping LLM/TTS.")
+        return AudioQueryResponse(
+            transcript=transcript,
+            response="",
+            session_id=session_id or str(uuid.uuid4()),
+            language=lang,
+            audio_b64="",
+            easter_egg=egg,
         )
 
     answer, sid = await run_llm(transcript, session_id)

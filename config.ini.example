@@ -68,8 +68,9 @@ language = en
 #   1. Piper binary on PATH:  https://github.com/rhasspy/piper
 #   2. Piper English voice:   voices/en_US-amy-medium.onnx
 #                             (run install_piper.sh)
-#   3. Piper Hindi voice:     voices/hi_IN-pratham-medium.onnx
-#                             (download from
+#   3. Piper Hindi voice:     voices/hi_IN-priyamvada-medium.onnx
+#                             (female; matches the Kokoro English
+#                              voice gender; download from
 #                              https://huggingface.co/rhasspy/piper-voices)
 #   4. Kokoro ONNX model:     voices/kokoro-v1.0.onnx
 #   5. Kokoro voices pack:    voices/voices-v1.0.bin
@@ -78,8 +79,8 @@ language = en
 # Piper English fallback (also used if Kokoro isn't installed).
 voice_path = voices/en_US-amy-medium.onnx
 
-# Piper Hindi voice — required for Hindi replies.
-voice_path_hi = voices/hi_IN-pratham-medium.onnx
+# Piper Hindi voice (female, priyamvada) — required for Hindi replies.
+voice_path_hi = voices/hi_IN-priyamvada-medium.onnx
 
 # Kokoro ONNX (preferred English engine). Skip both lines to disable
 # Kokoro and run all English through Piper.

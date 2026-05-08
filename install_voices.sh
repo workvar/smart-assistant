@@ -10,7 +10,9 @@ cd "$(dirname "$0")"
 mkdir -p voices
 
 KOKORO_BASE="https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0"
-PIPER_HI_BASE="https://huggingface.co/rhasspy/piper-voices/resolve/main/hi/hi_IN/pratham/medium"
+# Hindi female voice (priyamvada). Was male pratham — switched so both
+# English (Kokoro af_heart) and Hindi share a female voice.
+PIPER_HI_BASE="https://huggingface.co/rhasspy/piper-voices/resolve/main/hi/hi_IN/priyamvada/medium"
 
 fetch() {
     local url="$1"
@@ -28,9 +30,9 @@ fetch "$KOKORO_BASE/kokoro-v1.0.onnx"  "voices/kokoro-v1.0.onnx"
 fetch "$KOKORO_BASE/voices-v1.0.bin"   "voices/voices-v1.0.bin"
 
 echo
-echo "Downloading Piper Hindi voice (hi_IN-pratham-medium) ..."
-fetch "$PIPER_HI_BASE/hi_IN-pratham-medium.onnx"      "voices/hi_IN-pratham-medium.onnx"
-fetch "$PIPER_HI_BASE/hi_IN-pratham-medium.onnx.json" "voices/hi_IN-pratham-medium.onnx.json"
+echo "Downloading Piper Hindi voice (hi_IN-priyamvada-medium, female) ..."
+fetch "$PIPER_HI_BASE/hi_IN-priyamvada-medium.onnx"      "voices/hi_IN-priyamvada-medium.onnx"
+fetch "$PIPER_HI_BASE/hi_IN-priyamvada-medium.onnx.json" "voices/hi_IN-priyamvada-medium.onnx.json"
 
 echo
 echo "Done. Files in voices/:"
