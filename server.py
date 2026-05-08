@@ -74,9 +74,16 @@ WHISPER_SECTION = cfg["WHISPER"] if cfg.has_section("WHISPER") else {}
 WHISPER_MODEL = WHISPER_SECTION.get("model_size", "base.en")
 WHISPER_LANG = WHISPER_SECTION.get("language", "en")
 
-# Server-side Piper TTS (optional — server still works without it).
+# Server-side TTS (optional — server still works without it).
+# English uses Kokoro 82M ONNX (natural CPU prosody) when its files
+# are present; Piper is the fallback. Hindi always goes through Piper
+# with a Devanagari voice file.
 TTS_SECTION = cfg["TTS"] if cfg.has_section("TTS") else {}
 TTS_VOICE_PATH = TTS_SECTION.get("voice_path", "voices/en_US-amy-medium.onnx")
+TTS_VOICE_PATH_HI = TTS_SECTION.get("voice_path_hi", "voices/hi_IN-pratham-medium.onnx")
+TTS_KOKORO_MODEL = TTS_SECTION.get("kokoro_model", "voices/kokoro-v1.0.onnx")
+TTS_KOKORO_VOICES = TTS_SECTION.get("kokoro_voices", "voices/voices-v1.0.bin")
+TTS_KOKORO_VOICE = TTS_SECTION.get("kokoro_voice", "af_heart")
 
 # ---------------------------------------------------------------------------
 # Logging
@@ -164,8 +171,20 @@ async def lifespan(app: FastAPI):
     log.info(f"Maya server starting — model: {OLLAMA_MODEL} | Ollama: {OLLAMA_URL}")
     # Heavy lifting that previously ran on the Pi: load Whisper + Piper.
     asr.init(model_size=WHISPER_MODEL, language=WHISPER_LANG)
-    server_tts.init(voice_path=TTS_VOICE_PATH)
-    streaming_tts.init(voice_path=TTS_VOICE_PATH)
+    server_tts.init(
+        voice_path_en=TTS_VOICE_PATH,
+        voice_path_hi=TTS_VOICE_PATH_HI,
+        kokoro_model=TTS_KOKORO_MODEL,
+        kokoro_voices=TTS_KOKORO_VOICES,
+        kokoro_voice_name=TTS_KOKORO_VOICE,
+    )
+    streaming_tts.init(
+        voice_path_en=TTS_VOICE_PATH,
+        voice_path_hi=TTS_VOICE_PATH_HI,
+        kokoro_model=TTS_KOKORO_MODEL,
+        kokoro_voices=TTS_KOKORO_VOICES,
+        kokoro_voice_name=TTS_KOKORO_VOICE,
+    )
     yield
     log.info("Maya server shutting down.")
 

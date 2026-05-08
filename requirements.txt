@@ -22,3 +22,10 @@ pydantic>=2.10
 # Server-side speech-to-text. Clients upload WAVs to /ask_audio;
 # the server transcribes here in 1-2 s instead of 15-30 s on a Pi.
 faster-whisper>=1.0.0
+
+# Natural-sounding English TTS. CPU-only, faster than realtime.
+# Hindi text bypasses Kokoro and uses Piper (kept as fallback) instead.
+kokoro-onnx>=0.4.0
+# Used to resample Kokoro's 24 kHz output to the 22.05 kHz the
+# streaming pipeline announces to the Pi.
+scipy>=1.10

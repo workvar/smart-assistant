@@ -51,15 +51,41 @@ model_size = base.en
 language = en
 
 [TTS]
-# Server-side Piper TTS. The server renders the LLM's spoken reply
-# once and ships the WAV bytes to the client. Cached fixed phrases
-# stay on the Pi.
+# Server-side TTS — dual engine, CPU only.
 #
-# To enable:
-#   1. Install Piper:  https://github.com/rhasspy/piper
-#   2. Drop the .onnx voice into the server's voices/ folder
-#   3. Point voice_path at it (relative to server.py)
+# Routing is automatic:
+#   English text   → Kokoro 82M ONNX  (Apache 2.0, natural prosody,
+#                                       faster-than-realtime on CPU).
+#   Hindi text     → Piper hi_IN voice (subprocess).
 #
-# If Piper isn't on PATH the endpoint just returns empty audio and
-# the Pi falls back to its own local Piper for that one response.
+# The text router looks for Devanagari characters; if any are found
+# the response is synthesised by Piper Hindi, otherwise by Kokoro.
+# If a back end is unavailable, the other one takes over (Piper
+# becomes the universal fallback). When everything fails the Pi's
+# local Piper handles that single response.
+#
+# Files needed:
+#   1. Piper binary on PATH:  https://github.com/rhasspy/piper
+#   2. Piper English voice:   voices/en_US-amy-medium.onnx
+#                             (run install_piper.sh)
+#   3. Piper Hindi voice:     voices/hi_IN-pratham-medium.onnx
+#                             (download from
+#                              https://huggingface.co/rhasspy/piper-voices)
+#   4. Kokoro ONNX model:     voices/kokoro-v1.0.onnx
+#   5. Kokoro voices pack:    voices/voices-v1.0.bin
+#                             (run install_kokoro.sh — pulls (4) and (5)).
+
+# Piper English fallback (also used if Kokoro isn't installed).
 voice_path = voices/en_US-amy-medium.onnx
+
+# Piper Hindi voice — required for Hindi replies.
+voice_path_hi = voices/hi_IN-pratham-medium.onnx
+
+# Kokoro ONNX (preferred English engine). Skip both lines to disable
+# Kokoro and run all English through Piper.
+kokoro_model = voices/kokoro-v1.0.onnx
+kokoro_voices = voices/voices-v1.0.bin
+
+# Kokoro voice id. Common picks: af_heart, af_bella, am_michael,
+# bf_emma, bm_lewis. See the kokoro-onnx voices pack for the full list.
+kokoro_voice = af_heart
