@@ -41,6 +41,7 @@ from audio_stream import MicrophoneStream
 from interrupt import speak_with_interrupt
 from led_controller import LEDController
 from media_player import MediaPlayer
+from music_player import MusicPlayer
 from phrase_cache import PhraseCache
 from remote_pipeline import RemotePipeline, RemotePipelineUnavailable
 from server_health import ServerHealthMonitor
@@ -565,6 +566,12 @@ def main():
             "[LED] enabled = false to silence this warning."
         )
     media = MediaPlayer()
+    # On-demand YouTube Music playback ("Hufflepuff <song>"). Routes
+    # to the same ALSA device TTS uses so audio comes out the right
+    # speaker. No-op if mpv or yt-dlp aren't installed.
+    music = MusicPlayer(alsa_device=aplay_device)
+    if not music.is_available():
+        log.info("[music] disabled — install mpv (apt) and yt-dlp (pip) to enable.")
     health = ServerHealthMonitor(
         server,
         on_change=led.set_server_reachable,
@@ -590,13 +597,142 @@ def main():
     # back into recording the next query.
     trigger_now = False
 
+    # Listening window after a Maya-asked question. If the user starts
+    # speaking inside this many seconds, we record their reply without
+    # needing the wake word. Otherwise we play a timeout phrase and
+    # drop back to wake-word-only listening.
+    FOLLOWUP_TIMEOUT_SECONDS = 10.0
+
+    def maybe_handle_followup(response_text: str) -> bool:
+        """If `response_text` ends with a question, listen for a reply.
+
+        Returns True if the user started speaking within the window
+        (the caller should set `trigger_now = True` so the main loop
+        immediately enters the recording path). Returns False if the
+        response wasn't a question, the system was already interrupted,
+        or the user stayed silent — in the silent case we play the
+        timeout phrase and reset to wake-word-only listening.
+        """
+        if not response_text or not response_text.rstrip().endswith("?"):
+            return False
+        log.info(
+            f"Follow-up question detected — listening for "
+            f"{FOLLOWUP_TIMEOUT_SECONDS:.0f}s without wake word."
+        )
+        led.set_listening()
+        chunks_per_sec = sample_rate / chunk_size
+        max_chunks = int(FOLLOWUP_TIMEOUT_SECONDS * chunks_per_sec)
+        # Reset the per-chunk HPF state so the listening window starts clean.
+        recorder._noise.reset_stream()
+        for _ in range(max_chunks):
+            try:
+                raw = stream.read(chunk_size, exception_on_overflow=False)
+            except Exception as e:
+                log.warning(f"Mic read failed during follow-up wait: {e}")
+                break
+            cleaned = recorder._noise.reduce_chunk(raw)
+            if recorder._is_speech(cleaned):
+                log.info("Follow-up: user replied — entering recording.")
+                wake_cue.play_async()
+                return True
+        # No reply — play the timeout phrase and reset.
+        log.info("Follow-up: no reply within window — resetting to wake word.")
+        led.clear_active()
+        speaker.say(phrases.FOLLOWUP_TIMEOUT)
+        return False
+
+    def handle_easter_egg(query_text: str) -> bool:
+        """Run any easter-egg / command match for this transcript.
+
+        Returns True if the transcript matched an easter egg (caller
+        should `continue` the main loop), False otherwise. Used by
+        both the streaming and batch paths so they behave identically
+        — and so the streaming path can intercept the transcript and
+        abort the WS connection before the server speaks an LLM reply
+        that the user never asked for.
+        """
+        if easter_eggs.is_party(query_text):
+            log.info("Easter egg: PARTY")
+            thinking.stop()
+            led.set_party()
+            media.play("party")
+            media.wait()
+            led.clear_active()
+            return True
+        if easter_eggs.is_birthday(query_text):
+            log.info("Easter egg: BIRTHDAY")
+            thinking.stop()
+            led.set_birthday()
+            media.play("birthday")
+            media.wait()
+            led.clear_active()
+            return True
+        song_query = easter_eggs.extract_music_query(query_text)
+        if song_query and music.is_available():
+            if handle_music_command(song_query):
+                # Wake-word interrupt during music — re-enter recording.
+                nonlocal trigger_now
+                trigger_now = True
+            return True
+        return False
+
+    def handle_music_command(song_query: str) -> bool:
+        """Play `song_query` from YouTube Music; return True if interrupted.
+
+        Plays a short "now playing" announcement, kicks off mpv via the
+        MusicPlayer, and parks on the wake-word interrupt loop so the
+        user can stop playback or queue a new query by saying the wake
+        word again.
+        """
+        log.info(f"[music] command: {song_query}")
+        thinking.stop()
+        led.set_party()
+        speaker.say(f"Now playing {song_query}")
+        if not music.play(song_query):
+            speaker.say("Sorry, I could not find that song.")
+            led.clear_active()
+            return False
+
+        def _wait_for_music():
+            music.wait()
+
+        was_int = speak_with_interrupt(
+            _wait_for_music,
+            stream,
+            wake_detect,
+            chunk_size,
+            sample_rate=sample_rate,
+            debug=debug_audio,
+            stop_fn=music.stop,
+        )
+        led.clear_active()
+        return was_int
+
     try:
         while True:
+            # Defensive cleanup at the top of every iteration so a stuck
+            # subprocess / leftover wait-tone from the previous turn
+            # can't block the next wake-word activation. Each of these
+            # is idempotent and a no-op when nothing is active.
+            try:
+                thinking.stop()
+                music.stop()
+                tts_engine.stop_playback()
+            except Exception as e:
+                log.debug(f"defensive cleanup raised: {e}")
+
             if trigger_now:
                 trigger_now = False
                 triggered = True
             else:
-                raw_chunk   = stream.read(chunk_size, exception_on_overflow=False)
+                try:
+                    raw_chunk = stream.read(chunk_size, exception_on_overflow=False)
+                except Exception as e:
+                    # PyAudio buffer error / xrun — log and retry instead
+                    # of crashing the main loop.
+                    log.warning(f"Mic read failed: {e}; retrying.")
+                    time.sleep(0.05)
+                    continue
                 audio_array = np.frombuffer(raw_chunk, dtype=np.int16)
 
                 if debug_audio:
@@ -618,12 +754,29 @@ def main():
                 # Falls through to the batch path on any failure.
                 if streamer is not None:
                     try:
+                        # Cache the transcript here so we can decide
+                        # whether to short-circuit the server reply.
+                        early_intercept = {"text": ""}
+
                         def _on_transcript(text: str):
                             # As soon as we have text, switch LED from
                             # "listening" to "thinking" briefly; the
                             # streamed audio overtakes within ~200ms.
                             led.set_thinking()
                             log.info(f"[stream] Transcription: '{text}'")
+                            # If the transcript triggers a local easter
+                            # egg or command, signal the WS layer to
+                            # abort so the server doesn't keep
+                            # generating an LLM reply we'll throw away.
+                            if (
+                                easter_eggs.is_party(text)
+                                or easter_eggs.is_birthday(text)
+                                or (easter_eggs.extract_music_query(text)
+                                    and music.is_available())
+                            ):
+                                early_intercept["text"] = text
+                                return False
+                            return True
 
                         def _on_end_of_speech():
                             # Recording is done; LLM/TTS round-trip
@@ -645,6 +798,14 @@ def main():
                             on_audio_start=_on_audio_start,
                         )
 
+                        # Caller-side abort: transcript matched a local
+                        # easter egg / command. Run it now that the WS
+                        # is closed and the server is no longer speaking.
+                        if reply.get("aborted"):
+                            thinking.stop()
+                            handle_easter_egg(early_intercept["text"])
+                            continue
+
                         if reply["unsupported_language"]:
                             thinking.stop()
                             led.clear_active()
@@ -659,22 +820,20 @@ def main():
                         query_text = reply["transcript"]
 
                         # Easter eggs still apply to the streamed transcript.
-                        if easter_eggs.is_party(query_text):
-                            log.info("Easter egg: PARTY")
-                            thinking.stop()
-                            led.set_party(); media.play("party"); media.wait()
-                            led.clear_active()
-                            continue
-                        if easter_eggs.is_birthday(query_text):
-                            log.info("Easter egg: BIRTHDAY")
-                            thinking.stop()
-                            led.set_birthday(); media.play("birthday"); media.wait()
-                            led.clear_active()
+                        # (Normally caught by _on_transcript above; this is a
+                        #  safety net for races where audio_end arrived first.)
+                        if handle_easter_egg(query_text):
                             continue
 
                         thinking.stop()  # safety net if on_audio_start was missed
                         led.clear_active()
                         log.info(f"Maya says: {reply['response']}")
+
+                        # Follow-up window: if Maya's reply asked a
+                        # question, listen for the user's answer for a
+                        # short time without requiring the wake word.
+                        if maybe_handle_followup(reply["response"]):
+                            trigger_now = True
                         log.info("Ready. Listening for wake word...")
                         continue
 
@@ -751,23 +910,9 @@ def main():
                     speaker.say(phrases.UNCLEAR)
                     continue
 
-                # Easter eggs run on the transcript regardless of path.
-                if easter_eggs.is_party(query_text):
-                    log.info("Easter egg: PARTY")
-                    thinking.stop()
-                    led.set_party()
-                    media.play("party")
-                    media.wait()
-                    led.clear_active()
-                    continue
-
-                if easter_eggs.is_birthday(query_text):
-                    log.info("Easter egg: BIRTHDAY")
-                    thinking.stop()
-                    led.set_birthday()
-                    media.play("birthday")
-                    media.wait()
-                    led.clear_active()
+                # Easter eggs / commands run on the transcript regardless
+                # of path (party, birthday, "Hufflepuff <song>").
+                if handle_easter_egg(query_text):
                     continue
 
                 # Local fallback path: we still need to fetch the LLM reply.
@@ -803,6 +948,11 @@ def main():
                     # User said the wake word mid-response — skip the
                     # idle wake-listen and re-enter the record path on
                     # the next loop iteration.
+                    trigger_now = True
+                elif maybe_handle_followup(response_text):
+                    # Maya asked a question and the user started
+                    # replying inside the follow-up window — go
+                    # straight into recording.
                     trigger_now = True
                     continue
 

@@ -44,6 +44,10 @@ class StreamingReply(TypedDict):
     language: str
     unsupported_language: bool
     unclear: bool
+    # Set by `on_transcript` returning False — tells the caller it
+    # already handled the transcript locally (e.g. easter egg) and the
+    # WebSocket was closed before the server's audio could arrive.
+    aborted: bool
 
 
 class StreamingUnavailable(Exception):
@@ -119,6 +123,7 @@ class StreamingPipeline:
             "language": "",
             "unsupported_language": False,
             "unclear": False,
+            "aborted": False,
         }
 
         try:
@@ -146,9 +151,18 @@ class StreamingPipeline:
                         result["language"] = msg.get("language", "")
                         if on_transcript:
                             try:
-                                on_transcript(result["transcript"])
+                                keep_going = on_transcript(result["transcript"])
                             except Exception:
                                 log.debug("on_transcript callback raised", exc_info=True)
+                                keep_going = True
+                            # Returning False means the caller intercepted the
+                            # transcript (easter egg, command etc.) and doesn't
+                            # want the LLM/TTS payload — close the socket now
+                            # so the server stops generating.
+                            if keep_going is False:
+                                log.info("on_transcript signalled abort — closing WS.")
+                                result["aborted"] = True
+                                break
                     elif t == "audio_start":
                         rate = int(msg.get("sample_rate", 22050))
                         player = StreamingPlayer(

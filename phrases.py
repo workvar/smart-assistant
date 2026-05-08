@@ -24,6 +24,13 @@ UNSUPPORTED_LANGUAGE = (
 )
 UNCLEAR = "Sorry, I didn't catch that. Please try again."
 
+# Spoken when a follow-up question times out (Maya asked something,
+# the user didn't reply within the listening window). After this,
+# Maya goes back to wake-word-only listening.
+FOLLOWUP_TIMEOUT = (
+    "I didn't hear a reply. Just say my name when you need me."
+)
+
 # Rotated while waiting on the server response
 CHECKING = (
     "Let me check that for you.",
@@ -41,4 +48,7 @@ TTS_TEST = (
 
 def all_phrases() -> list[str]:
     """Every fixed phrase, deduped, for pre-rendering at startup."""
-    return [STARTUP, GOODBYE, UNSUPPORTED_LANGUAGE, UNCLEAR, *CHECKING]
+    return [
+        STARTUP, GOODBYE, UNSUPPORTED_LANGUAGE, UNCLEAR,
+        FOLLOWUP_TIMEOUT, *CHECKING,
+    ]

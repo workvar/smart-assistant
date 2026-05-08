@@ -2,8 +2,12 @@
 # Maya AI Receptionist - Client Dependencies (Python 3.13 compatible)
 # ============================================================
 # Linux / Raspberry Pi (Python 3.13):
-#   sudo apt install portaudio19-dev espeak espeak-ng libespeak-ng-dev ffmpeg
+#   sudo apt install portaudio19-dev espeak espeak-ng libespeak-ng-dev ffmpeg mpv
 #   ./install.sh        # uses --no-deps trick for openwakeword
+#
+# `mpv` is needed for the "Hufflepuff <song>" YouTube Music command —
+# the music command silently disables itself if mpv isn't installed,
+# the rest of the client still works.
 #
 # macOS / Windows: see install.sh / install.bat
 #
@@ -55,6 +59,11 @@ webrtcvad>=2.0.10
 # Optional: if missing, the recorder still applies the per-chunk HPF
 # (scipy is enough for that) but skips the full-clip stage.
 noisereduce>=3.0.0
+
+# YouTube Music search + audio URL extraction for the "Hufflepuff <song>"
+# command. Resolves a search query to the top result's direct audio
+# stream URL, which is then handed to mpv for playback.
+yt-dlp>=2024.4.0
 
 # Numerics (>=2.0 for cp313 wheels)
 numpy>=2.0.0

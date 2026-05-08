@@ -50,16 +50,22 @@ def speak_with_interrupt(
     chunk_size: int,
     sample_rate: int = 16000,
     debug: bool = False,
+    stop_fn: Callable[[], None] | None = None,
 ) -> bool:
     """Run `speak_fn()` while watching the mic for the wake word.
 
     Returns True if the wake word fired during playback (in which case
-    `tts_engine.stop_playback()` was already called and `speak_fn` was
-    cut short), False if speech finished normally.
+    the playback was killed and `speak_fn` was cut short), False if
+    `speak_fn` finished normally.
 
     `wake_detect` must be the same WakeWordDetector instance the main
     loop uses; we reset its internal state up-front so a stale
     activation from the prior turn doesn't immediately trip.
+
+    `stop_fn` is the callback used to kill the in-flight playback when
+    the wake word fires. Defaults to `tts_engine.stop_playback()` for
+    TTS playback; pass `music_player.stop` to use the same machinery
+    for the YouTube Music command.
     """
     interrupted = threading.Event()
 
@@ -109,7 +115,13 @@ def speak_with_interrupt(
             audio = np.frombuffer(raw, dtype=np.int16)
             if wake_detect.process(audio, debug=debug):
                 log.info("Wake word detected during playback — interrupting Maya.")
-                tts_engine.stop_playback()
+                try:
+                    if stop_fn is not None:
+                        stop_fn()
+                    else:
+                        tts_engine.stop_playback()
+                except Exception as e:
+                    log.warning(f"stop_fn raised during interrupt: {e}")
                 interrupted.set()
                 break
 
