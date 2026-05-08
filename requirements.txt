@@ -49,6 +49,13 @@ websocket-client>=1.7.0
 # wait for max_record_seconds after every utterance.
 webrtcvad>=2.0.10
 
+# Spectral noise gate applied to the full clip before STT — uses the
+# leading silence as a noise profile, removes fan/AC/general room
+# rumble much more effectively than a high-pass filter alone.
+# Optional: if missing, the recorder still applies the per-chunk HPF
+# (scipy is enough for that) but skips the full-clip stage.
+noisereduce>=3.0.0
+
 # Numerics (>=2.0 for cp313 wheels)
 numpy>=2.0.0
 

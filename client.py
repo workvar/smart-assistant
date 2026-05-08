@@ -436,6 +436,11 @@ def main():
     silence_duration  = float(cfg["BEHAVIOR"]["silence_duration"])
     max_record_secs   = float(cfg["BEHAVIOR"]["max_record_seconds"])
     vad_aggressiveness = int(cfg["BEHAVIOR"].get("vad_aggressiveness", "2"))
+    # Hard cap on dead-air after the user has finished speaking. Stops
+    # the recorder from running to `max_record_seconds` in noisy rooms.
+    max_silence_after_speech = float(
+        cfg["BEHAVIOR"].get("max_silence_after_speech", "2.5")
+    )
 
     # Optional [LED] section — falls back to safe defaults if absent.
     led_section       = cfg["LED"] if cfg.has_section("LED") else {}
@@ -518,6 +523,7 @@ def main():
         silence_threshold=silence_threshold, silence_duration=silence_duration,
         max_record_seconds=max_record_secs,
         vad_aggressiveness=vad_aggressiveness,
+        max_silence_after_speech=max_silence_after_speech,
     )
     transcriber = Transcriber(model_size=whisper_size, language=whisper_language)
     server      = MayaServerClient(host=server_host, port=server_port)
@@ -619,16 +625,33 @@ def main():
                             led.set_thinking()
                             log.info(f"[stream] Transcription: '{text}'")
 
+                        def _on_end_of_speech():
+                            # Recording is done; LLM/TTS round-trip
+                            # is in progress. Play a soft repeating
+                            # tone so the user knows we're waiting.
+                            led.set_thinking()
+                            thinking.start()
+
+                        def _on_audio_start():
+                            # First audio packet from the server has
+                            # arrived — kill the wait tone immediately
+                            # so playback isn't muddied.
+                            thinking.stop()
+
                         reply = streamer.converse(
                             mic_chunks=recorder.stream_until_silence(stream),
                             on_transcript=_on_transcript,
+                            on_end_of_speech=_on_end_of_speech,
+                            on_audio_start=_on_audio_start,
                         )
 
                         if reply["unsupported_language"]:
+                            thinking.stop()
                             led.clear_active()
                             speaker.say(phrases.UNSUPPORTED_LANGUAGE)
                             continue
                         if reply["unclear"] or not reply["transcript"]:
+                            thinking.stop()
                             led.clear_active()
                             speaker.say(phrases.UNCLEAR)
                             continue
@@ -638,21 +661,25 @@ def main():
                         # Easter eggs still apply to the streamed transcript.
                         if easter_eggs.is_party(query_text):
                             log.info("Easter egg: PARTY")
+                            thinking.stop()
                             led.set_party(); media.play("party"); media.wait()
                             led.clear_active()
                             continue
                         if easter_eggs.is_birthday(query_text):
                             log.info("Easter egg: BIRTHDAY")
+                            thinking.stop()
                             led.set_birthday(); media.play("birthday"); media.wait()
                             led.clear_active()
                             continue
 
+                        thinking.stop()  # safety net if on_audio_start was missed
                         led.clear_active()
                         log.info(f"Maya says: {reply['response']}")
                         log.info("Ready. Listening for wake word...")
                         continue
 
                     except StreamingUnavailable as e:
+                        thinking.stop()  # don't let the wait tone leak into the fallback path
                         log.warning(f"Streaming failed ({e}); using /ask_audio fallback.")
                         health.check_now()
                         # fall through to batch path below

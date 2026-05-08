@@ -84,6 +84,8 @@ class StreamingPipeline:
         mic_chunks,
         session_id: Optional[str] = None,
         on_transcript=None,
+        on_end_of_speech=None,
+        on_audio_start=None,
     ) -> StreamingReply:
         """Run one full duplex turn.
 
@@ -96,6 +98,13 @@ class StreamingPipeline:
           on_transcript: optional callback fired the moment the server
                       returns the transcript (lets the UI/LED switch
                       from "thinking" to "speaking" before audio plays).
+          on_end_of_speech: optional callback fired right after we tell
+                      the server the user is done speaking. Use this to
+                      kick off a "waiting" cue (e.g. ThinkingSound) that
+                      fills the gap before the first audio packet.
+          on_audio_start: optional callback fired when the first audio
+                      packet arrives (server's `audio_start` JSON).
+                      Use this to stop the waiting cue.
         """
         try:
             ws = websocket.create_connection(self.url, timeout=self.connect_timeout)
@@ -121,6 +130,11 @@ class StreamingPipeline:
 
             # ---- Phase 2: tell the server we're done & receive ----
             ws.send(json.dumps({"type": "end_of_speech"}))
+            if on_end_of_speech:
+                try:
+                    on_end_of_speech()
+                except Exception:
+                    log.debug("on_end_of_speech callback raised", exc_info=True)
 
             while True:
                 opcode, data = ws.recv_data()
@@ -143,6 +157,13 @@ class StreamingPipeline:
                             output_device_index=self.output_device_index,
                         )
                         player.start()
+                        if on_audio_start:
+                            try:
+                                on_audio_start()
+                            except Exception:
+                                log.debug(
+                                    "on_audio_start callback raised", exc_info=True
+                                )
                     elif t == "audio_end":
                         result["response"] = msg.get("response", "")
                         if player:

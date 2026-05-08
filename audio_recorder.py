@@ -29,6 +29,8 @@ from typing import Deque
 import numpy as np
 import pyaudio
 
+from noise_suppress import NoiseSuppressor
+
 try:
     import webrtcvad
     _VAD_AVAILABLE = True
@@ -65,6 +67,7 @@ class AudioRecorder:
         silence_duration: float,
         max_record_seconds: float,
         vad_aggressiveness: int = 3,
+        max_silence_after_speech: float = 2.5,
     ):
         self.sample_rate = sample_rate
         self.channels = channels
@@ -72,6 +75,16 @@ class AudioRecorder:
         self.silence_threshold = silence_threshold
         self.silence_duration = silence_duration
         self.max_record_seconds = max_record_seconds
+        # Hard upper bound on continuous silence after the user has been
+        # heard once. Stops the recorder from running to `max_record_seconds`
+        # in noisy rooms where VAD's sliding-window check never quite
+        # crosses the silence ratio.
+        self.max_silence_after_speech = max_silence_after_speech
+
+        # Per-chunk high-pass filter + (optional) full-clip spectral
+        # noise gate. Applied to both the batch and streaming paths so
+        # VAD sees cleaner audio and Whisper transcribes more reliably.
+        self._noise = NoiseSuppressor(sample_rate=sample_rate)
 
         self._vad_frame_samples = int(sample_rate * self._VAD_FRAME_MS / 1000)
         if _VAD_AVAILABLE:
@@ -79,7 +92,8 @@ class AudioRecorder:
             log.info(
                 f"Speech-end detection: WebRTC VAD "
                 f"(aggressiveness={vad_aggressiveness}, "
-                f"tail-silence={silence_duration:.1f}s)"
+                f"tail-silence={silence_duration:.1f}s, "
+                f"hard-silence-cap={max_silence_after_speech:.1f}s)"
             )
         else:
             self._vad = None
@@ -130,19 +144,29 @@ class AudioRecorder:
 
         max_chunks = int(self.max_record_seconds * chunks_per_sec)
         min_speech_chunks = max(1, int(self._MIN_SPEECH_SECONDS * chunks_per_sec))
+        # Hard upper bound on consecutive silent chunks after speech.
+        max_post_speech_silent_chunks = max(
+            1, int(self.max_silence_after_speech * chunks_per_sec)
+        )
 
         frames: list[bytes] = []
         speech_flags: list[bool] = []
         recent: Deque[bool] = deque(maxlen=window_chunks)
         speech_chunks = 0
+        consecutive_silent = 0  # since last speech chunk
+
+        # New recording → fresh streaming HPF state.
+        self._noise.reset_stream()
 
         log.info(
             f"Recording... (stops after ~{self.silence_duration:.1f}s of silence "
-            f"in a {self._SILENCE_WINDOW_SECONDS:.1f}s window)"
+            f"in a {self._SILENCE_WINDOW_SECONDS:.1f}s window, hard cap "
+            f"{self.max_silence_after_speech:.1f}s of silence after speech)"
         )
 
         while len(frames) < max_chunks:
-            data = stream.read(self.chunk_size, exception_on_overflow=False)
+            raw = stream.read(self.chunk_size, exception_on_overflow=False)
+            data = self._noise.reduce_chunk(raw)  # high-pass before VAD
             is_sp = self._is_speech(data)
             frames.append(data)
             speech_flags.append(is_sp)
@@ -150,6 +174,9 @@ class AudioRecorder:
 
             if is_sp:
                 speech_chunks += 1
+                consecutive_silent = 0
+            else:
+                consecutive_silent += 1
 
             # Need at least some speech, a full window, and enough silence in it.
             if (
@@ -162,6 +189,19 @@ class AudioRecorder:
                     and silent_in_window >= int(self._SILENCE_RATIO * window_chunks)
                 ):
                     break
+
+            # Hard cap: even if VAD's window check never fires (noisy
+            # room), force-end after this much continuous silence.
+            if (
+                speech_chunks >= min_speech_chunks
+                and consecutive_silent >= max_post_speech_silent_chunks
+            ):
+                log.info(
+                    f"Hard silence cap hit "
+                    f"({self.max_silence_after_speech:.1f}s after last speech) "
+                    "— ending recording."
+                )
+                break
 
         duration = len(frames) / chunks_per_sec
         log.info(f"Recorded {duration:.1f}s ({len(frames)} chunks)")
@@ -178,7 +218,7 @@ class AudioRecorder:
     # streaming capture — yields chunks live while detecting end-of-speech
     # ------------------------------------------------------------------ #
     def stream_until_silence(self, stream: pyaudio.Stream):
-        """Generator: yield raw int16 PCM chunks as they're captured.
+        """Generator: yield int16 PCM chunks (HPF-cleaned) as captured.
 
         Stops when end-of-speech is detected (same VAD heuristic as
         `record_until_silence`) so the WebSocket layer can mirror this
@@ -192,22 +232,34 @@ class AudioRecorder:
         )
         max_chunks = int(self.max_record_seconds * chunks_per_sec)
         min_speech_chunks = max(1, int(self._MIN_SPEECH_SECONDS * chunks_per_sec))
+        max_post_speech_silent_chunks = max(
+            1, int(self.max_silence_after_speech * chunks_per_sec)
+        )
 
         recent: Deque[bool] = deque(maxlen=window_chunks)
         speech_chunks = 0
+        consecutive_silent = 0
         n = 0
+
+        # Reset HPF state at the start of each utterance.
+        self._noise.reset_stream()
 
         log.info(
             f"Streaming mic... (stops after ~{self.silence_duration:.1f}s of "
-            f"silence in a {self._SILENCE_WINDOW_SECONDS:.1f}s window)"
+            f"silence in a {self._SILENCE_WINDOW_SECONDS:.1f}s window, hard cap "
+            f"{self.max_silence_after_speech:.1f}s post-speech silence)"
         )
 
         while n < max_chunks:
-            data = stream.read(self.chunk_size, exception_on_overflow=False)
+            raw = stream.read(self.chunk_size, exception_on_overflow=False)
+            data = self._noise.reduce_chunk(raw)  # clean before VAD/upload
             is_sp = self._is_speech(data)
             recent.append(is_sp)
             if is_sp:
                 speech_chunks += 1
+                consecutive_silent = 0
+            else:
+                consecutive_silent += 1
             yield data
             n += 1
 
@@ -217,6 +269,17 @@ class AudioRecorder:
                     self._SILENCE_RATIO * window_chunks
                 ):
                     break
+
+            # Hard post-speech silence cap.
+            if (
+                speech_chunks >= min_speech_chunks
+                and consecutive_silent >= max_post_speech_silent_chunks
+            ):
+                log.info(
+                    f"[stream] Hard silence cap hit "
+                    f"({self.max_silence_after_speech:.1f}s) — ending stream."
+                )
+                break
 
         log.info(f"Streamed {n / chunks_per_sec:.1f}s ({n} chunks)")
 
@@ -258,6 +321,10 @@ class AudioRecorder:
         return boosted.tobytes()
 
     def save_wav(self, audio_data: bytes, path: str):
+        # Full-clip spectral noise gate (uses the leading silence as
+        # the noise profile) — gives Whisper much cleaner input than
+        # the per-chunk HPF alone. No-op if `noisereduce` is missing.
+        audio_data = self._noise.reduce_full(audio_data)
         audio_data = self._normalize(audio_data)
         with wave.open(path, "wb") as wf:
             wf.setnchannels(self.channels)
