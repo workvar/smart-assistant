@@ -12,8 +12,8 @@ Wants=network.target
 [Service]
 Type=simple
 User=pi
-WorkingDirectory=/home/pi/maya-receptionist/raspberry-pi
-ExecStart=/home/pi/maya-receptionist/raspberry-pi/venv/bin/python client.py --config config.ini
+WorkingDirectory=/home/pi/Projects/mayaai-client/raspberry-pi
+ExecStart=/home/pi/Projects/mayaai-client/raspberry-pi/venv/bin/python client.py --config config.ini
 Restart=on-failure
 RestartSec=10
 StandardOutput=journal
