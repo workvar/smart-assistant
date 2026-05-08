@@ -26,6 +26,9 @@ class AudioReply(TypedDict):
     language: str
     audio_bytes: bytes  # WAV; empty when server-side TTS is disabled
     unsupported_language: bool  # server detected a language we don't support
+    # Server-side easter-egg short-circuit. When set ('party', 'birthday',
+    # 'dj') the server skipped LLM + TTS; the Pi runs the local handler.
+    easter_egg: str
 
 
 class RemotePipelineUnavailable(Exception):
@@ -71,6 +74,7 @@ class RemotePipeline:
             return AudioReply(
                 transcript="", response="", session_id=session_id,
                 language="", audio_bytes=b"", unsupported_language=True,
+                easter_egg="",
             )
         r.raise_for_status()
 
@@ -83,4 +87,5 @@ class RemotePipeline:
             language=body.get("language", ""),
             audio_bytes=base64.b64decode(b64) if b64 else b"",
             unsupported_language=False,
+            easter_egg=body.get("easter_egg", ""),
         )

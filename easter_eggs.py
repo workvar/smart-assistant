@@ -16,12 +16,12 @@ _PARTY = re.compile(r"\b(it'?s\s+)?party\s+time\b", re.IGNORECASE)
 # "Sing happy birthday", "Happy birthday", "Happy birthday Maya"
 _BIRTHDAY = re.compile(r"\b(sing\s+)?happy\s+birth\s*day\b", re.IGNORECASE)
 
-# "Johnny say <song name>" — Whisper sometimes drops the comma after
-# "Johnny" or splits "say" into a separate sentence, so we accept any
-# punctuation/whitespace between the trigger and the query. Captures
-# everything after "say" as the YouTube Music search query.
-_MUSIC = re.compile(
-    r"\bjohnny[\s,.\-:]+say[\s,.\-:]+(.+?)\s*[.!?]?\s*$",
+# "Hello John" / "Hi John" / "Hey John" / "Hello Johnny" — opens DJ
+# mode. Maya says a greeting, then listens for the song name in a
+# follow-up turn (no LLM round-trip). Whisper occasionally hears
+# "Joan" instead of "John" so we allow that spelling too.
+_DJ_REQUEST = re.compile(
+    r"\b(hello|hi|hey)\s*[,.\-]?\s+(john(?:ny)?|jon|joan)\b",
     re.IGNORECASE,
 )
 
@@ -34,12 +34,6 @@ def is_birthday(text: str) -> bool:
     return bool(text and _BIRTHDAY.search(text))
 
 
-def extract_music_query(text: str) -> Optional[str]:
-    """Return the song name after the 'Hufflepuff' trigger, or None."""
-    if not text:
-        return None
-    m = _MUSIC.search(text)
-    if not m:
-        return None
-    query = m.group(1).strip(" \t.,!?:;-")
-    return query or None
+def is_dj_request(text: str) -> bool:
+    """True if the user is opening DJ mode ('Hello John')."""
+    return bool(text and _DJ_REQUEST.search(text))

@@ -281,27 +281,41 @@ class ThinkingSound:
 # Wake word detector
 # ---------------------------------------------------------------------------
 class WakeWordDetector:
-    def __init__(self, model: str, threshold: float, inference_framework: str):
-        log.info(f"Loading wake word model '{model}' (framework: {inference_framework})...")
+    """Multi-model wake-word detector.
+
+    `process()` returns the *name* of the model that fired (truthy) or
+    None (falsy) — so `if wake_detect.process(chunk):` still reads
+    naturally, while callers that need to route on which wake word
+    fired can capture the return value.
+    """
+
+    def __init__(self, models, threshold: float, inference_framework: str):
+        if isinstance(models, str):
+            models = [models]
+        log.info(
+            f"Loading wake word model(s) {models} (framework: {inference_framework})..."
+        )
         from openwakeword.model import Model as WakeWordModel
         self.model = WakeWordModel(
-            wakeword_models=[model],
+            wakeword_models=list(models),
             inference_framework=inference_framework,
         )
         self.threshold = threshold
-        log.info("Wake word model ready.")
+        log.info(f"Wake word model(s) ready: {list(self.model.models.keys())}")
 
-    def process(self, audio_chunk: np.ndarray, debug: bool = False) -> bool:
-        """Return True if wake word detected in this chunk."""
+    def process(self, audio_chunk: np.ndarray, debug: bool = False):
+        """Return the model name that fired, or None."""
         predictions = self.model.predict(audio_chunk)
         for name, confidence in predictions.items():
             if debug and confidence > 0.05:
                 log.info(f"[debug] wake score '{name}': {confidence:.3f}")
             if confidence >= self.threshold:
-                log.info(f"Wake word detected! model='{name}' confidence={confidence:.3f}")
+                log.info(
+                    f"Wake word detected! model='{name}' confidence={confidence:.3f}"
+                )
                 self.model.reset()
-                return True
-        return False
+                return name
+        return None
 
 
 # ---------------------------------------------------------------------------
@@ -426,9 +440,17 @@ def main():
     device_index      = int(cfg["AUDIO"].get("device_index", "-1"))
     output_dev_index  = int(cfg["AUDIO"].get("output_device_index", "-1"))
     aplay_device      = cfg["AUDIO"].get("aplay_device", "").strip()
-    wake_word_model   = cfg["WAKE_WORD"]["model"]
+    # Wake-word models. Accepts a single path or a comma-separated list
+    # so the DJ flow can have its own dedicated wake word that bypasses
+    # the normal Maya pipeline.
+    wake_word_models = [
+        m.strip() for m in cfg["WAKE_WORD"]["model"].split(",") if m.strip()
+    ]
     wake_word_thresh  = float(cfg["WAKE_WORD"]["threshold"])
     infer_fw_raw      = cfg["WAKE_WORD"].get("inference_framework", "auto")
+    # Filename stem of the wake-word model that should jump straight to
+    # DJ mode when it fires (e.g. "hello_john"). Empty = no DJ wake word.
+    dj_wake_word = cfg["WAKE_WORD"].get("dj_model", "").strip()
     whisper_size      = cfg["WHISPER"]["model_size"]
     whisper_language  = cfg["WHISPER"].get("language", "").strip()
     tts_rate          = int(cfg["TTS"]["rate"])
@@ -544,10 +566,12 @@ def main():
     else:
         log.info("Remote pipeline disabled — STT/TTS run locally on the Pi.")
     wake_detect = WakeWordDetector(
-        model=wake_word_model,
+        models=wake_word_models,
         threshold=wake_word_thresh,
         inference_framework=inference_framework,
     )
+    if dj_wake_word:
+        log.info(f"DJ wake word configured: model name '{dj_wake_word}'")
 
     # LEDs + media player + periodic server health check.
     # When `enabled = false`, build the controller but skip hardware init
@@ -641,6 +665,52 @@ def main():
         speaker.say(phrases.FOLLOWUP_TIMEOUT)
         return False
 
+    def handle_dj_mode() -> bool:
+        """Two-turn music flow: greet, listen for song name, play it.
+
+        Returns True if the wake word fired during music playback
+        (caller should set `trigger_now`), False otherwise. The song
+        name is transcribed locally with Whisper — no LLM round-trip,
+        so neither the trigger phrase nor the song request reach the
+        server's chat endpoint.
+        """
+        log.info("DJ mode activated.")
+        thinking.stop()
+        if not music.is_available():
+            speaker.say(phrases.DJ_UNAVAILABLE)
+            return False
+
+        # Greet → switch to listening for the song.
+        speaker.say(phrases.DJ_GREETING)
+        led.set_listening()
+
+        # Standard end-of-speech detection — short utterances usually.
+        audio_data = recorder.record_until_silence(stream)
+
+        led.set_thinking()
+
+        # Local Whisper STT, kept off the LLM path entirely.
+        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
+            tmp_path = tmp.name
+        try:
+            recorder.save_wav(audio_data, tmp_path)
+            song_text = transcriber.transcribe(tmp_path) or ""
+        finally:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+        song = song_text.strip(" \t.,!?:;-")
+        if not song:
+            log.info("DJ: no song name heard.")
+            led.clear_active()
+            speaker.say(phrases.DJ_UNCLEAR)
+            return False
+
+        log.info(f"DJ song request: {song!r}")
+        return handle_music_command(song)
+
     def handle_easter_egg(query_text: str) -> bool:
         """Run any easter-egg / command match for this transcript.
 
@@ -667,11 +737,10 @@ def main():
             media.wait()
             led.clear_active()
             return True
-        song_query = easter_eggs.extract_music_query(query_text)
-        if song_query and music.is_available():
-            if handle_music_command(song_query):
+        if easter_eggs.is_dj_request(query_text):
+            nonlocal trigger_now
+            if handle_dj_mode():
                 # Wake-word interrupt during music — re-enter recording.
-                nonlocal trigger_now
                 trigger_now = True
             return True
         return False
@@ -721,6 +790,7 @@ def main():
             except Exception as e:
                 log.debug(f"defensive cleanup raised: {e}")
 
+            fired_model = None
             if trigger_now:
                 trigger_now = False
                 triggered = True
@@ -741,12 +811,20 @@ def main():
                         rms = np.sqrt(np.mean(audio_array.astype(np.float32) ** 2))
                         log.info(f"[debug] audio RMS={rms:.1f}")
 
-                triggered = wake_detect.process(audio_array, debug=debug_audio)
+                fired_model = wake_detect.process(audio_array, debug=debug_audio)
+                triggered = fired_model is not None
 
             if triggered:
                 # 1. Quick non-blocking chirp + BLUE LED while we record.
                 wake_cue.play_async()
                 led.set_listening()
+
+                # Dedicated DJ wake word? Skip transcription entirely
+                # and jump straight into the music flow.
+                if dj_wake_word and fired_model == dj_wake_word:
+                    if handle_dj_mode():
+                        trigger_now = True
+                    continue
 
                 # ---- Streaming path: live duplex over WebSocket ----
                 # Mic frames flow up while we capture, server starts
@@ -771,8 +849,7 @@ def main():
                             if (
                                 easter_eggs.is_party(text)
                                 or easter_eggs.is_birthday(text)
-                                or (easter_eggs.extract_music_query(text)
-                                    and music.is_available())
+                                or easter_eggs.is_dj_request(text)
                             ):
                                 early_intercept["text"] = text
                                 return False
@@ -804,6 +881,13 @@ def main():
                         if reply.get("aborted"):
                             thinking.stop()
                             handle_easter_egg(early_intercept["text"])
+                            continue
+
+                        # Server-side short-circuit: server detected the
+                        # easter egg and skipped LLM/TTS. Same handler.
+                        if reply.get("easter_egg"):
+                            thinking.stop()
+                            handle_easter_egg(reply["transcript"])
                             continue
 
                         if reply["unsupported_language"]:
@@ -883,6 +967,15 @@ def main():
                             response_audio = reply["audio_bytes"]
                             if query_text:
                                 log.info(f"[remote] Transcription: '{query_text}'")
+                            # Server flagged this transcript as a local
+                            # easter egg — skip LLM/TTS and run handler.
+                            # The enclosing try/finally cleans up
+                            # tmp_path even though we continue here.
+                            server_easter_egg = reply.get("easter_egg") or ""
+                        else:
+                            server_easter_egg = ""
+                    else:
+                        server_easter_egg = ""
 
                     if not used_remote:
                         # Local fallback path. transcribe() returns None
@@ -910,8 +1003,18 @@ def main():
                     speaker.say(phrases.UNCLEAR)
                     continue
 
+                # Server already short-circuited the LLM for this
+                # transcript — run the local handler directly.
+                if server_easter_egg:
+                    log.info(f"[remote] easter egg flagged by server: {server_easter_egg!r}")
+                    thinking.stop()
+                    handle_easter_egg(query_text)
+                    continue
+
                 # Easter eggs / commands run on the transcript regardless
-                # of path (party, birthday, "Hufflepuff <song>").
+                # of path (party, birthday, DJ trigger). Safety net for
+                # the local-fallback path where the server didn't see
+                # the audio.
                 if handle_easter_egg(query_text):
                     continue
 

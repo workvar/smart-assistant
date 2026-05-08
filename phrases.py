@@ -31,6 +31,12 @@ FOLLOWUP_TIMEOUT = (
     "I didn't hear a reply. Just say my name when you need me."
 )
 
+# DJ mode (YouTube Music playback). Maya hands the mic to "John" who
+# greets the user and waits for the song request.
+DJ_GREETING = "Your DJ is now taking requests."
+DJ_UNCLEAR = "Sorry, I didn't catch the song name. Try again."
+DJ_UNAVAILABLE = "Sorry, music is not available right now."
+
 # Rotated while waiting on the server response
 CHECKING = (
     "Let me check that for you.",
@@ -50,5 +56,7 @@ def all_phrases() -> list[str]:
     """Every fixed phrase, deduped, for pre-rendering at startup."""
     return [
         STARTUP, GOODBYE, UNSUPPORTED_LANGUAGE, UNCLEAR,
-        FOLLOWUP_TIMEOUT, *CHECKING,
+        FOLLOWUP_TIMEOUT,
+        DJ_GREETING, DJ_UNCLEAR, DJ_UNAVAILABLE,
+        *CHECKING,
     ]

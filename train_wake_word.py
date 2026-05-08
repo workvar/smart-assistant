@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """
-Maya Wake Word Trainer — "Hello Maya"
-======================================
-Trains a custom openWakeWord-compatible ONNX model using:
-  1. TTS-generated positive samples of "Hello Maya"
+Wake Word Trainer — phrase-agnostic
+====================================
+Trains a custom openWakeWord-compatible ONNX model for any short phrase
+("Hello Maya", "Hello John", "Hey Computer", etc.) using:
+  1. TTS-generated positive samples of the phrase
   2. Silence / pink-noise negative samples
   3. openWakeWord's own audio embedding model (Google speech_embedding) as features
   4. A scikit-learn LogisticRegression exported to a hand-crafted ONNX graph
@@ -11,12 +12,19 @@ Trains a custom openWakeWord-compatible ONNX model using:
 No PyTorch required. Runs in a few minutes on CPU.
 
 Usage:
-    python train_wake_word.py              # generate + train + test
-    python train_wake_word.py --test-only  # test an existing hello_maya.onnx
+    # Train default "Hello Maya"
+    python train_wake_word.py
+
+    # Train a second wake word for the DJ flow
+    python train_wake_word.py --phrase "Hello John" --output hello_john.onnx
+
+    # Re-test an existing model
+    python train_wake_word.py --output hello_john.onnx --test-only
 
 After training update config.ini:
     [WAKE_WORD]
-    model = /full/path/to/hello_maya.onnx
+    # Multiple models can be listed comma-separated.
+    model = ./hello_maya.onnx, ./hello_john.onnx
     inference_framework = onnx
     threshold = 0.5
 """
@@ -106,11 +114,18 @@ def _say_macos(text: str, out_path: Path, voice: str = "", rate: int = 0):
     aiff.unlink(missing_ok=True)
 
 
-def generate_positive_samples(out_dir: Path, n: int = 60) -> list:
+def generate_positive_samples(out_dir: Path, n: int = 60, phrase: str = "Hello Maya") -> list:
     import platform
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    phrases = ["Hello Maya", "Hello, Maya", "hello maya", "Hello Maya."]
+    # Auto-derive a few casing/punctuation variants of the target phrase
+    # so the model isn't over-fit to one TTS prosody.
+    phrases = [
+        phrase,
+        phrase.lower(),
+        phrase + ".",
+        phrase.replace(" ", ", ", 1) if " " in phrase else phrase,
+    ]
     rates   = [110, 130, 150, 170, 190, 210]
 
     # macOS voices that work well
@@ -264,7 +279,7 @@ def train_classifier(X: np.ndarray, y: np.ndarray):
 # Input:  (1, N_FRAMES, EMBED_DIM)  float32
 # Output: (1, 1)                    float32  probability of wake word
 # ---------------------------------------------------------------------------
-def export_onnx(pipe, output_path: Path):
+def export_onnx(pipe, output_path: Path, graph_name: str = "wake_word"):
     import onnx
     from onnx import helper, TensorProto, numpy_helper
 
@@ -307,7 +322,7 @@ def export_onnx(pipe, output_path: Path):
 
     graph = helper.make_graph(
         nodes,
-        "hello_maya",
+        graph_name,
         [helper.make_tensor_value_info("x",      TensorProto.FLOAT, [1, N_FRAMES, EMBED_DIM])],
         [helper.make_tensor_value_info("output", TensorProto.FLOAT, [1, 1])],
         initializer=inits,
@@ -333,11 +348,12 @@ def export_onnx(pipe, output_path: Path):
 # ---------------------------------------------------------------------------
 # Live test
 # ---------------------------------------------------------------------------
-def test_model(model_path: str, threshold: float = 0.5, duration: int = 30):
+def test_model(model_path: str, threshold: float = 0.5, duration: int = 30,
+               phrase: str = "the wake word"):
     import pyaudio
     from openwakeword.model import Model
 
-    print(f"\nListening for 'Hello Maya' for {duration}s — say it now!")
+    print(f"\nListening for '{phrase}' for {duration}s — say it now!")
     print("(Ctrl-C to stop early)\n")
 
     m      = Model(wakeword_models=[model_path], inference_framework="onnx")
@@ -367,31 +383,41 @@ def test_model(model_path: str, threshold: float = 0.5, duration: int = 30):
 # Main
 # ---------------------------------------------------------------------------
 def main():
-    parser = argparse.ArgumentParser(description="Train 'Hello Maya' wake word model")
-    parser.add_argument("--output",        default="hello_maya.onnx")
+    parser = argparse.ArgumentParser(description="Train a custom wake-word model")
+    parser.add_argument("--phrase",        default="Hello Maya",
+                        help='Wake phrase to train on. Example: --phrase "Hello John"')
+    parser.add_argument("--output",        default=None,
+                        help="Output .onnx path. Defaults to <phrase_snake_case>.onnx")
     parser.add_argument("--n-positive",    type=int, default=60)
     parser.add_argument("--n-negative",    type=int, default=300)
-    parser.add_argument("--samples-dir",   default="wake_word_samples")
+    parser.add_argument("--samples-dir",   default=None,
+                        help="Sample staging dir. Default: wake_word_samples_<phrase>")
     parser.add_argument("--threshold",     type=float, default=0.5)
     parser.add_argument("--test-only",     action="store_true")
     parser.add_argument("--test-duration", type=int, default=30)
     args = parser.parse_args()
 
     check_deps()
-    output_path = Path(args.output)
+
+    # Default output / samples dir derived from the phrase so training
+    # multiple wake words doesn't overwrite the previous one's data.
+    slug = args.phrase.strip().lower().replace(",", "").replace(".", "")
+    slug = "_".join(slug.split())
+    output_path = Path(args.output or f"{slug}.onnx")
+    samples_dir = Path(args.samples_dir or f"wake_word_samples_{slug}")
 
     if args.test_only:
         if not output_path.exists():
             print(f"Model not found: {output_path}")
             sys.exit(1)
         test_model(str(output_path), threshold=args.threshold,
-                   duration=args.test_duration)
+                   duration=args.test_duration, phrase=args.phrase)
         return
 
-    samples_dir = Path(args.samples_dir)
-
-    print("=== Step 1: Generating TTS positive samples ===")
-    pos_files = generate_positive_samples(samples_dir / "positive", n=args.n_positive)
+    print(f"=== Step 1: Generating TTS positive samples for '{args.phrase}' ===")
+    pos_files = generate_positive_samples(
+        samples_dir / "positive", n=args.n_positive, phrase=args.phrase
+    )
     if len(pos_files) < 5:
         print("ERROR: too few positive samples. Check TTS setup.")
         sys.exit(1)
@@ -410,21 +436,22 @@ def main():
     pipe = train_classifier(X, y)
 
     print("\n=== Step 6: Exporting to ONNX ===")
-    export_onnx(pipe, output_path)
+    export_onnx(pipe, output_path, graph_name=slug)
 
     abs_path = output_path.resolve()
     print("\n" + "=" * 55)
     print("Done! Update config.ini:")
     print(f"  [WAKE_WORD]")
-    print(f"  model = {abs_path}")
+    print(f"  model = {abs_path}    # add to the comma-separated list")
     print(f"  inference_framework = onnx")
     print(f"  threshold = {args.threshold}")
+    print(f"  # The model fires under the name {slug!r} (filename stem).")
     print("=" * 55)
 
     ans = input("\nTest the model now? (y/N): ").strip().lower()
     if ans == "y":
         test_model(str(output_path), threshold=args.threshold,
-                   duration=args.test_duration)
+                   duration=args.test_duration, phrase=args.phrase)
 
 
 if __name__ == "__main__":

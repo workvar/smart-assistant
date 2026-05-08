@@ -48,6 +48,10 @@ class StreamingReply(TypedDict):
     # already handled the transcript locally (e.g. easter egg) and the
     # WebSocket was closed before the server's audio could arrive.
     aborted: bool
+    # Set when the *server* detected an easter-egg phrase and short-
+    # circuited its own LLM/TTS pipeline. The caller runs the local
+    # handler the same way it would for a client-side abort.
+    easter_egg: str
 
 
 class StreamingUnavailable(Exception):
@@ -124,6 +128,7 @@ class StreamingPipeline:
             "unsupported_language": False,
             "unclear": False,
             "aborted": False,
+            "easter_egg": "",
         }
 
         try:
@@ -189,6 +194,14 @@ class StreamingPipeline:
                         break
                     elif t == "unclear":
                         result["unclear"] = True
+                        break
+                    elif t == "easter_egg":
+                        # Server detected a local-handler phrase and
+                        # skipped the LLM/TTS — record the kind so the
+                        # caller can dispatch.
+                        result["easter_egg"] = msg.get("kind", "")
+                        if not result["transcript"]:
+                            result["transcript"] = msg.get("text", "")
                         break
                     elif t == "error":
                         raise StreamingUnavailable(
