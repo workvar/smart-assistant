@@ -16,11 +16,12 @@ _PARTY = re.compile(r"\b(it'?s\s+)?party\s+time\b", re.IGNORECASE)
 # "Sing happy birthday", "Happy birthday", "Happy birthday Maya"
 _BIRTHDAY = re.compile(r"\b(sing\s+)?happy\s+birth\s*day\b", re.IGNORECASE)
 
-# "Hufflepuff <song name>" — Whisper sometimes splits the word, so we
-# accept "huffle puff" too. Captures everything after the trigger word
-# as the search query for YouTube Music.
+# "Johnny say <song name>" — Whisper sometimes drops the comma after
+# "Johnny" or splits "say" into a separate sentence, so we accept any
+# punctuation/whitespace between the trigger and the query. Captures
+# everything after "say" as the YouTube Music search query.
 _MUSIC = re.compile(
-    r"\bhuffle\s*puff[\s,.\-:]+(.+?)\s*[.!?]?\s*$",
+    r"\bjohnny[\s,.\-:]+say[\s,.\-:]+(.+?)\s*[.!?]?\s*$",
     re.IGNORECASE,
 )
 
