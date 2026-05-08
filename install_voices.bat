@@ -1,8 +1,8 @@
 @echo off
 REM ============================================================
 REM Download every TTS asset the server needs:
-REM   * Kokoro ONNX model + voices pack (English, natural prosody)
-REM   * Piper Hindi voice               (hi_IN-pratham-medium)
+REM   * Kokoro ONNX model + voices pack (English, natural prosody, af_heart)
+REM   * Piper Hindi voice               (hi_IN-priyamvada-medium, female)
 REM
 REM Re-running this is safe — files that already exist are skipped.
 REM Requires curl (bundled with Windows 10+).
