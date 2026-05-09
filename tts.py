@@ -13,13 +13,32 @@ import shutil
 import subprocess
 import threading
 from pathlib import Path
+from typing import Optional
 
 log = logging.getLogger(__name__)
 
 # Voice model path — relative to this file.
 _VOICE_PATH = Path(__file__).parent / "voices" / "en_US-amy-medium.onnx"
-_PIPER_BIN = shutil.which("piper")
-_PIPER_AVAILABLE = bool(_PIPER_BIN) and _VOICE_PATH.exists()
+
+# `shutil.which` was previously called at import time, which forked /
+# stat'd PATH on every import of this module (phrase_cache, interrupt,
+# media_player, client). Defer it to first use and cache the result so
+# subsequent calls are free. Saves Pi cold-start time on every consumer
+# of this module.
+_PIPER_BIN: Optional[str] = None
+_PIPER_LOOKED_UP = False
+
+
+def _resolve_piper() -> Optional[str]:
+    global _PIPER_BIN, _PIPER_LOOKED_UP
+    if not _PIPER_LOOKED_UP:
+        _PIPER_BIN = shutil.which("piper")
+        _PIPER_LOOKED_UP = True
+    return _PIPER_BIN
+
+
+def _piper_available() -> bool:
+    return bool(_resolve_piper()) and _VOICE_PATH.exists()
 
 # ALSA device used by every aplay call. Empty = system default.
 # Set via `set_aplay_device("plughw:1,0")` (find names with: aplay -l).
@@ -99,7 +118,7 @@ def _aplay_cmd(extra: list[str]) -> list[str]:
 def _speak_piper(text: str) -> None:
     """Pipe Piper output directly into aplay (raw 22050 Hz mono S16_LE)."""
     piper = subprocess.Popen(
-        [_PIPER_BIN, "--model", str(_VOICE_PATH), "--output-raw"],
+        [_resolve_piper(), "--model", str(_VOICE_PATH), "--output-raw"],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
@@ -150,7 +169,7 @@ def speak(text: str) -> None:
     if not text.strip():
         return
     try:
-        if _PIPER_AVAILABLE:
+        if _piper_available():
             _speak_piper(text)
             return
     except Exception as e:
@@ -166,12 +185,12 @@ def synthesize_to_wav(text: str, output_path) -> bool:
     if Piper isn't available or synthesis failed — callers should then
     fall back to live `speak()`.
     """
-    if not _PIPER_AVAILABLE or not text.strip():
+    if not _piper_available() or not text.strip():
         return False
     output_path = Path(output_path)
     try:
         subprocess.run(
-            [_PIPER_BIN, "--model", str(_VOICE_PATH),
+            [_resolve_piper(), "--model", str(_VOICE_PATH),
              "--output_file", str(output_path)],
             input=text.encode(),
             stdout=subprocess.DEVNULL,
@@ -245,4 +264,4 @@ def play_wav_bytes(data: bytes) -> bool:
 
 
 def engine_name() -> str:
-    return "piper" if _PIPER_AVAILABLE else "pyttsx3"
+    return "piper" if _piper_available() else "pyttsx3"

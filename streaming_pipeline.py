@@ -85,6 +85,17 @@ class StreamingPipeline:
         self.pa = pa
         self.output_device_index = output_device_index
         self.connect_timeout = connect_timeout
+        # One StreamingPlayer for the lifetime of the pipeline. Its
+        # PyAudio output stream is opened on the first turn's
+        # `audio_start` and reused — saves 100-200 ms per turn that
+        # used to be spent in `pa.open()`. The server-side streaming
+        # TTS always emits 22 050 Hz so we can open the stream at that
+        # rate without re-negotiating per turn.
+        self._player = StreamingPlayer(
+            self.pa,
+            sample_rate=22050,
+            output_device_index=self.output_device_index,
+        )
 
     # ------------------------------------------------------------------ #
     def converse(
@@ -120,7 +131,10 @@ class StreamingPipeline:
             raise StreamingUnavailable(f"connect failed: {e}") from e
 
         ws.settimeout(60.0)
-        player: Optional[StreamingPlayer] = None
+        # Reuse the pipeline's persistent player; ensure no leftover
+        # state from a prior interrupted turn.
+        player = self._player
+        player_started = False
         result: StreamingReply = {
             "transcript": "",
             "response": "",
@@ -170,12 +184,14 @@ class StreamingPipeline:
                                 break
                     elif t == "audio_start":
                         rate = int(msg.get("sample_rate", 22050))
-                        player = StreamingPlayer(
-                            self.pa,
-                            sample_rate=rate,
-                            output_device_index=self.output_device_index,
-                        )
+                        if rate != player._rate:
+                            log.warning(
+                                f"[ws] server announced rate {rate} but "
+                                f"persistent player is {player._rate} — "
+                                "audio may sound off-pitch."
+                            )
                         player.start()
+                        player_started = True
                         if on_audio_start:
                             try:
                                 on_audio_start()
@@ -185,9 +201,10 @@ class StreamingPipeline:
                                 )
                     elif t == "audio_end":
                         result["response"] = msg.get("response", "")
-                        if player:
+                        if player_started:
                             player.end()
                             player.join()
+                            player_started = False
                         break
                     elif t == "unsupported_language":
                         result["unsupported_language"] = True
@@ -211,7 +228,7 @@ class StreamingPipeline:
                         log.warning(f"[ws] unknown message type: {t}")
 
                 elif opcode == websocket.ABNF.OPCODE_BINARY:
-                    if player is not None:
+                    if player_started:
                         player.feed(data)
                     else:
                         log.warning("[ws] received audio before audio_start")
@@ -225,12 +242,12 @@ class StreamingPipeline:
                         break
 
         except StreamingUnavailable:
-            if player:
+            if player_started:
                 player.stop()
                 player.join(timeout=2.0)
             raise
         except Exception as e:  # noqa: BLE001
-            if player:
+            if player_started:
                 player.stop()
                 player.join(timeout=2.0)
             raise StreamingUnavailable(f"ws turn failed: {e}") from e
@@ -241,3 +258,10 @@ class StreamingPipeline:
                 pass
 
         return result
+
+    def shutdown(self) -> None:
+        """Release the persistent output stream. Call once at app exit."""
+        try:
+            self._player.shutdown()
+        except Exception:
+            pass

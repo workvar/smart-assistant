@@ -25,11 +25,8 @@ import tempfile
 import time
 from pathlib import Path
 
-import threading
-
 import numpy as np
 import pyaudio
-import requests
 
 import phrases
 import tts as tts_engine  # local module: Piper if available, pyttsx3 fallback
@@ -44,8 +41,10 @@ from media_player import MediaPlayer
 from music_player import MusicPlayer
 from phrase_cache import PhraseCache
 from remote_pipeline import RemotePipeline, RemotePipelineUnavailable
+from server_client import MayaServerClient
 from server_health import ServerHealthMonitor
 from streaming_pipeline import StreamingPipeline, StreamingUnavailable
+from thinking_sound import ThinkingSound
 
 # ---------------------------------------------------------------------------
 # Platform detection
@@ -139,19 +138,38 @@ class Speaker:
 # Transcriber (Faster-Whisper — CPU, int8, works on all platforms)
 # ---------------------------------------------------------------------------
 class Transcriber:
+    """Local-fallback Whisper. The model is loaded lazily on first
+    `transcribe()` call so a remote-pipeline-only happy path never
+    pays the 2-5 s + 50-150 MB cost of `faster_whisper.WhisperModel`
+    at boot. The first local fallback after server outage takes the
+    hit instead, which is the right tradeoff."""
+
     def __init__(self, model_size: str, language: str = ""):
-        log.info(f"Loading Whisper model '{model_size}' — may take a moment on first run...")
-        from faster_whisper import WhisperModel
-        self.model = WhisperModel(model_size, device="cpu", compute_type="int8")
-        # Force a language to skip detection (faster + more accurate on
-        # short clips). Empty string = auto-detect across en/hi.
+        self._model_size = model_size
+        self.model = None  # populated on first use
         self.language = (language or "").strip().lower() or None
         if self.language:
-            log.info(f"Whisper language pinned to '{self.language}'")
+            log.info(
+                f"Whisper transcriber configured ('{model_size}', "
+                f"language='{self.language}') — model load deferred to first use."
+            )
+        else:
+            log.info(
+                f"Whisper transcriber configured ('{model_size}') — "
+                "model load deferred to first use."
+            )
+
+    def _ensure_loaded(self) -> None:
+        if self.model is not None:
+            return
+        log.info(f"Loading Whisper model '{self._model_size}' (first use)...")
+        from faster_whisper import WhisperModel
+        self.model = WhisperModel(self._model_size, device="cpu", compute_type="int8")
         log.info("Whisper model ready.")
 
     def transcribe(self, wav_path: str):
         """Transcribe audio. Returns text string, or None if language is unsupported."""
+        self._ensure_loaded()
         kwargs = dict(
             # beam_size=1 (greedy) is dramatically faster on Pi-class CPUs
             # than beam_size=5 with negligible accuracy loss for short
@@ -176,105 +194,6 @@ class Transcriber:
             log.info(f"Unsupported language '{info.language}' — rejecting transcription")
             return None
         return text
-
-
-# ---------------------------------------------------------------------------
-# Server client
-# ---------------------------------------------------------------------------
-class MayaServerClient:
-    def __init__(self, host: str, port: int):
-        self.base_url = f"http://{host}:{port}"
-        self.query_url = f"{self.base_url}/query"
-
-    def health_check(self) -> bool:
-        try:
-            r = requests.get(f"{self.base_url}/health", timeout=5)
-            return r.status_code == 200
-        except Exception:
-            return False
-
-    def ask(self, query: str) -> str:
-        try:
-            resp = requests.post(
-                self.query_url,
-                json={"query": query},
-                timeout=60,
-            )
-            resp.raise_for_status()
-            return resp.json().get("response", "I could not get a response.")
-        except requests.exceptions.ConnectionError:
-            return "Sorry, I cannot reach the Maya server right now. Please check the connection."
-        except requests.exceptions.Timeout:
-            return "Sorry, the server took too long to respond. Please try again."
-        except Exception as e:
-            log.error(f"Server error: {e}")
-            return "Sorry, something went wrong. Please try again."
-
-
-# ---------------------------------------------------------------------------
-# Thinking sound — plays a soft repeating tone while waiting for the server
-# ---------------------------------------------------------------------------
-class ThinkingSound:
-    """Plays a gentle looping tone in a background thread while the API is processing."""
-
-    FREQ = 220          # Hz — low, unobtrusive
-    AMPLITUDE = 0.12    # 0.0–1.0
-    BEEP_SECS = 0.18    # duration of each tone pulse
-    PAUSE_SECS = 0.35   # silence between pulses
-    SAMPLE_RATE = 16000
-
-    def __init__(self, output_device_index: int = -1):
-        self._stop_event = threading.Event()
-        self._thread: threading.Thread | None = None
-        self._output_device_index = output_device_index
-
-    def _generate_beep(self) -> np.ndarray:
-        n = int(self.BEEP_SECS * self.SAMPLE_RATE)
-        t = np.linspace(0, self.BEEP_SECS, n, dtype=np.float32)
-        wave = (self.AMPLITUDE * np.sin(2 * np.pi * self.FREQ * t)).astype(np.float32)
-        # Smooth fade-in / fade-out to avoid clicks
-        fade = min(200, n // 4)
-        wave[:fade] *= np.linspace(0, 1, fade, dtype=np.float32)
-        wave[-fade:] *= np.linspace(1, 0, fade, dtype=np.float32)
-        return wave
-
-    def _play_loop(self):
-        pa = pyaudio.PyAudio()
-        kwargs = dict(
-            format=pyaudio.paFloat32,
-            channels=1,
-            rate=self.SAMPLE_RATE,
-            output=True,
-        )
-        if self._output_device_index >= 0:
-            kwargs["output_device_index"] = self._output_device_index
-        stream = pa.open(**kwargs)
-        beep = self._generate_beep().tobytes()
-        pause_samples = int(self.PAUSE_SECS * self.SAMPLE_RATE)
-        pause = np.zeros(pause_samples, dtype=np.float32).tobytes()
-        try:
-            while not self._stop_event.is_set():
-                stream.write(beep)
-                if self._stop_event.is_set():
-                    break
-                stream.write(pause)
-        finally:
-            stream.stop_stream()
-            stream.close()
-            pa.terminate()
-
-    def start(self):
-        self._stop_event.clear()
-        self._thread = threading.Thread(target=self._play_loop, daemon=True)
-        self._thread.start()
-        log.info("Thinking sound started.")
-
-    def stop(self):
-        self._stop_event.set()
-        if self._thread:
-            self._thread.join(timeout=1.5)
-            self._thread = None
-        log.info("Thinking sound stopped.")
 
 
 # ---------------------------------------------------------------------------
@@ -540,7 +459,7 @@ def main():
     # Pre-render every fixed phrase to a WAV so each utterance during the
     # main loop is just an `aplay` call (no Piper subprocess spinup).
     speaker.prerender(phrases.all_phrases())
-    thinking    = ThinkingSound(output_device_index=output_dev_index)
+    thinking    = ThinkingSound(pa, output_device_index=output_dev_index)
     recorder    = AudioRecorder(
         sample_rate=sample_rate, channels=channels, chunk_size=chunk_size,
         silence_threshold=silence_threshold, silence_duration=silence_duration,
@@ -601,9 +520,12 @@ def main():
         on_change=led.set_server_reachable,
         interval_seconds=health_interval,
     )
-    log.info(f"Checking Maya server at {server_host}:{server_port}...")
-    health.check_now()    # initial sync — primes the LED idle state
-    health.start()        # then poll every `health_interval` seconds
+    # Server-health probe runs in a daemon thread that does its first
+    # check immediately on start(). Calling check_now() here too would
+    # block boot for up to 5 s when the server is unreachable — exactly
+    # the slow path we want the rest of the client to keep moving past.
+    log.info(f"Checking Maya server at {server_host}:{server_port} in background...")
+    health.start()
 
     # Open audio stream (pa was pre-initialised earlier for auto-detection).
     stream = open_audio_stream(pa, sample_rate, channels, chunk_size, device_index)
@@ -1068,6 +990,18 @@ def main():
         health.stop()
         media.stop()
         led.shutdown()
+        # Release persistent output streams (thinking tone + WS player)
+        # before tearing down PyAudio, otherwise pa.terminate() hangs
+        # waiting for them.
+        try:
+            thinking.shutdown()
+        except Exception:
+            pass
+        if streamer is not None:
+            try:
+                streamer.shutdown()
+            except Exception:
+                pass
         stream.stop_stream()
         stream.close()
         pa.terminate()

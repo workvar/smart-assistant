@@ -11,8 +11,8 @@ and continues to go through live TTS.
 
 # Spoken once at startup
 STARTUP = (
-    "Hello! My name is Maya and I am here to assist you. "
-    "Say Hello Maya to get started."
+    "Welcome to Maya Devi University!"
+    "I am your college's artificial receptionist."
 )
 
 # Spoken once on shutdown
@@ -20,7 +20,7 @@ GOODBYE = "Goodbye! See you around!"
 
 # Error responses
 UNSUPPORTED_LANGUAGE = (
-    "Sorry, I only support Hindi, English, and Hinglish. Please try again."
+    "Sorry, I only support Hindi and English. Please try again."
 )
 UNCLEAR = "Sorry, I didn't catch that. Please try again."
 
@@ -28,7 +28,7 @@ UNCLEAR = "Sorry, I didn't catch that. Please try again."
 # the user didn't reply within the listening window). After this,
 # Maya goes back to wake-word-only listening.
 FOLLOWUP_TIMEOUT = (
-    "I didn't hear a reply. Just say my name when you need me."
+    "I didn't hear a reply. I'll be here when you need me."
 )
 
 # DJ mode (YouTube Music playback). Maya hands the mic to "John" who
@@ -41,13 +41,12 @@ DJ_UNAVAILABLE = "Sorry, music is not available right now."
 CHECKING = (
     "Let me check that for you.",
     "One moment please.",
-    "I am new here, lemme find that out.",
     "Let me collect the information for you.",
 )
 
 # Test-mode utterance (not part of the main loop, but still fixed)
 TTS_TEST = (
-    "Hello! I am Maya, your college receptionist. "
+    "Hello! I am your college receptionist. "
     "Text to speech is working correctly."
 )
 

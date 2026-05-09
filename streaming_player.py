@@ -19,6 +19,15 @@ log = logging.getLogger("maya-client")
 
 
 class StreamingPlayer:
+    """Reusable PCM player.
+
+    The PyAudio output stream is opened on the first `start()` call and
+    kept open for the lifetime of the player. Subsequent `start()` calls
+    just reset the queue + spawn a new write thread, eliminating the
+    100-200 ms ALSA `pa.open()` cost from the hot path of every reply.
+    Use `shutdown()` at app shutdown to release the device.
+    """
+
     # Sentinel pushed into the queue to signal end-of-stream.
     _EOS = object()
 
@@ -38,8 +47,9 @@ class StreamingPlayer:
         self._stream = None
         self._stopped = threading.Event()
 
-    def start(self) -> None:
-        """Open the output stream and start the playback thread."""
+    def _ensure_stream(self) -> None:
+        if self._stream is not None:
+            return
         kwargs = dict(
             format=pyaudio.paInt16,
             channels=self._channels,
@@ -49,10 +59,21 @@ class StreamingPlayer:
         if self._device >= 0:
             kwargs["output_device_index"] = self._device
         self._stream = self._pa.open(**kwargs)
+        log.info(f"[player] output stream opened @ {self._rate} Hz (persistent)")
+
+    def start(self) -> None:
+        """Reset state for a new turn and start the playback thread."""
+        self._ensure_stream()
+        # Drain any leftover items from a previous turn (defensive).
+        while not self._q.empty():
+            try:
+                self._q.get_nowait()
+            except queue.Empty:
+                break
         self._stopped.clear()
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
-        log.info(f"[player] streaming output started @ {self._rate} Hz")
+        log.info("[player] turn started")
 
     def feed(self, pcm: bytes) -> None:
         """Hand a PCM chunk to the playback thread. Drops silently if stopped."""
@@ -81,10 +102,25 @@ class StreamingPlayer:
             self._thread.join(timeout=timeout)
             self._thread = None
 
+    def shutdown(self) -> None:
+        """Close the persistent stream. Call once at app shutdown."""
+        self.stop()
+        self.join(timeout=2.0)
+        if self._stream is not None:
+            try:
+                self._stream.stop_stream()
+                self._stream.close()
+            except Exception:
+                pass
+            self._stream = None
+
     # ---------------------------------------------------------------- #
     # internal
     # ---------------------------------------------------------------- #
     def _run(self) -> None:
+        # The persistent stream is shared across turns — write into it
+        # without ever closing it. Errors here are non-fatal: we just
+        # exit the loop and the next start() will spin up a new thread.
         try:
             while True:
                 item = self._q.get()
@@ -98,9 +134,4 @@ class StreamingPlayer:
                     log.error(f"[player] write failed: {e}")
                     break
         finally:
-            try:
-                self._stream.stop_stream()  # type: ignore[union-attr]
-                self._stream.close()  # type: ignore[union-attr]
-            except Exception:
-                pass
-            log.info("[player] streaming output stopped")
+            log.info("[player] turn ended")

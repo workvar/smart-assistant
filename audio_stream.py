@@ -16,9 +16,23 @@ from typing import Optional
 
 import numpy as np
 import pyaudio
-from scipy.signal import resample_poly
+
+# scipy.signal.resample_poly is only needed when the mic refuses our
+# target sample rate. Importing scipy at module top adds hundreds of
+# milliseconds to Pi cold-start; keep it lazy so the common case
+# (mic supports 16 kHz natively) pays nothing.
+_resample_poly = None  # populated by _load_resampler() on first need
 
 log = logging.getLogger("maya-client")
+
+
+def _load_resampler():
+    """Import scipy.signal.resample_poly on demand. Cached for reuse."""
+    global _resample_poly
+    if _resample_poly is None:
+        from scipy.signal import resample_poly  # type: ignore
+        _resample_poly = resample_poly
+    return _resample_poly
 
 # Rates we'll try if the device rejects the requested one. Ordered from most
 # common-on-USB-mics to least.
@@ -46,6 +60,9 @@ class MicrophoneStream:
                 f"Mic opened at {self.capture_rate} Hz; resampling to "
                 f"{self.target_rate} Hz for the pipeline."
             )
+            # Eagerly load scipy now that we know we'll need it on every
+            # read(). Hides the import cost behind device-open latency.
+            _load_resampler()
 
         g = gcd(self.capture_rate, self.target_rate)
         self._up = self.target_rate // g
@@ -106,6 +123,7 @@ class MicrophoneStream:
             return raw
 
         samples = np.frombuffer(raw, dtype=np.int16)
+        resample_poly = _load_resampler()  # cached after first call
         resampled = resample_poly(samples.astype(np.float32), self._up, self._down)
 
         # openWakeWord expects exactly num_frames samples per call; trim/pad.
