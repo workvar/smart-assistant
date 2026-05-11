@@ -25,6 +25,7 @@ of the sentence.
 """
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import logging
@@ -146,7 +147,15 @@ async def converse(ws: WebSocket):
                 sentence: list[str] = []
 
                 async def flush(force: bool = False):
-                    """Synthesise the buffered sentence and stream PCM out."""
+                    """Synthesise the buffered sentence and stream PCM out.
+
+                    Uses `synthesize_stream_async` which calls Kokoro's
+                    own async `create_stream()` for English — PCM bytes
+                    leave the function chunk-by-chunk as the model
+                    produces them, so the user hears the start of the
+                    reply before the full sentence has been
+                    synthesised. Hindi runs Piper in a worker thread.
+                    """
                     text_chunk = "".join(sentence)
                     if not text_chunk.strip():
                         sentence.clear()
@@ -154,7 +163,9 @@ async def converse(ws: WebSocket):
                     if not force and len(text_chunk) < _MIN_FLUSH_CHARS:
                         return
                     sentence.clear()
-                    for pcm in streaming_tts.synthesize_stream(text_chunk):
+                    async for pcm in streaming_tts.synthesize_stream_async(
+                        text_chunk
+                    ):
                         await ws.send_bytes(pcm)
 
                 async for token in run_llm_stream(transcript, session_id):

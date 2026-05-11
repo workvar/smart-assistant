@@ -21,6 +21,7 @@ API Endpoints:
 import argparse
 import base64
 import configparser
+import json
 import logging
 import sys
 import uuid
@@ -175,13 +176,18 @@ system_prompt: str = ""
 # session_id → deque of {"role": ..., "content": ...}
 conversation_history: dict[str, deque] = defaultdict(lambda: deque(maxlen=MAX_HISTORY * 2))
 
+# Shared httpx client for Ollama. Created once in lifespan() so every
+# request reuses the connection pool instead of opening a fresh TCP +
+# TLS handshake. Re-created on shutdown to release resources.
+_ollama_client: Optional[httpx.AsyncClient] = None
+
 
 # ---------------------------------------------------------------------------
 # App lifecycle
 # ---------------------------------------------------------------------------
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global college_context, system_prompt
+    global college_context, system_prompt, _ollama_client
     college_context = load_college_context()
     system_prompt = build_system_prompt(college_context)
     log.info(f"Maya server starting — model: {OLLAMA_MODEL} | Ollama: {OLLAMA_URL}")
@@ -201,7 +207,13 @@ async def lifespan(app: FastAPI):
         kokoro_voices=TTS_KOKORO_VOICES,
         kokoro_voice_name=TTS_KOKORO_VOICE,
     )
+    # One pooled client for the lifetime of the server. 90 s default
+    # matches the per-request timeout we used previously.
+    _ollama_client = httpx.AsyncClient(timeout=90.0)
     yield
+    if _ollama_client is not None:
+        await _ollama_client.aclose()
+        _ollama_client = None
     log.info("Maya server shutting down.")
 
 
@@ -234,10 +246,10 @@ async def run_llm(query: str, session_id: Optional[str]) -> tuple[str, str]:
         },
     }
 
+    assert _ollama_client is not None, "Ollama client not initialised — lifespan didn't run"
     try:
-        async with httpx.AsyncClient(timeout=90.0) as client:
-            ollama_response = await client.post(OLLAMA_URL, json=payload)
-            ollama_response.raise_for_status()
+        ollama_response = await _ollama_client.post(OLLAMA_URL, json=payload)
+        ollama_response.raise_for_status()
     except httpx.ConnectError:
         log.error(f"Cannot connect to Ollama at {OLLAMA_URL}")
         raise HTTPException(
@@ -286,23 +298,23 @@ async def run_llm_stream(query: str, session_id: Optional[str]):
     }
 
     answer_parts: list[str] = []
+    assert _ollama_client is not None, "Ollama client not initialised — lifespan didn't run"
     try:
-        async with httpx.AsyncClient(timeout=90.0) as client:
-            async with client.stream("POST", OLLAMA_URL, json=payload) as resp:
-                resp.raise_for_status()
-                async for line in resp.aiter_lines():
-                    if not line:
-                        continue
-                    try:
-                        data = __import__("json").loads(line)
-                    except Exception:
-                        continue
-                    chunk = (data.get("message") or {}).get("content", "")
-                    if chunk:
-                        answer_parts.append(chunk)
-                        yield chunk
-                    if data.get("done"):
-                        break
+        async with _ollama_client.stream("POST", OLLAMA_URL, json=payload) as resp:
+            resp.raise_for_status()
+            async for line in resp.aiter_lines():
+                if not line:
+                    continue
+                try:
+                    data = json.loads(line)
+                except Exception:
+                    continue
+                chunk = (data.get("message") or {}).get("content", "")
+                if chunk:
+                    answer_parts.append(chunk)
+                    yield chunk
+                if data.get("done"):
+                    break
     except httpx.ConnectError:
         log.error(f"[stream] Cannot connect to Ollama at {OLLAMA_URL}")
         yield " I cannot reach the language model right now."
@@ -446,12 +458,15 @@ async def handle_audio_query(
 async def health():
     """Health check — also verifies Ollama is reachable."""
     ollama_ok = False
-    try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            r = await client.get(f"http://{OLLAMA_HOST}:{OLLAMA_PORT}/api/tags")
+    if _ollama_client is not None:
+        try:
+            r = await _ollama_client.get(
+                f"http://{OLLAMA_HOST}:{OLLAMA_PORT}/api/tags",
+                timeout=5.0,
+            )
             ollama_ok = r.status_code == 200
-    except Exception:
-        pass
+        except Exception:
+            pass
 
     return {
         "status": "healthy",

@@ -7,9 +7,8 @@ on-Pi Whisper time. Loaded once at startup, reused per request.
 """
 from __future__ import annotations
 
+import io
 import logging
-import tempfile
-from pathlib import Path
 from typing import Optional, Tuple
 
 log = logging.getLogger("maya-server")
@@ -46,32 +45,26 @@ def transcribe_bytes(wav_bytes: bytes) -> Tuple[Optional[str], str]:
     Returns (text, detected_language).
     `text` is None when the language is unsupported (we accept en/hi only
     when not pinned). Empty `text` is a valid result for silent audio.
+
+    faster-whisper accepts a file-like object directly, so we pass a
+    BytesIO wrapper instead of round-tripping through a temp file —
+    one fewer disk write + read on every audio request.
     """
     if _model is None:
         raise RuntimeError("ASR not initialised — call asr.init() first.")
 
-    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
-        tmp.write(wav_bytes)
-        tmp_path = tmp.name
+    kwargs = dict(
+        beam_size=1,            # greedy — fast, fine for short queries
+        vad_filter=False,       # client trims trailing silence already
+        condition_on_previous_text=False,
+    )
+    if _pinned_language:
+        kwargs["language"] = _pinned_language
 
-    try:
-        kwargs = dict(
-            beam_size=1,            # greedy — fast, fine for short queries
-            vad_filter=False,       # client trims trailing silence already
-            condition_on_previous_text=False,
-        )
-        if _pinned_language:
-            kwargs["language"] = _pinned_language
+    segments, info = _model.transcribe(io.BytesIO(wav_bytes), **kwargs)
+    text = " ".join(seg.text.strip() for seg in segments).strip()
+    lang = info.language
 
-        segments, info = _model.transcribe(tmp_path, **kwargs)
-        text = " ".join(seg.text.strip() for seg in segments).strip()
-        lang = info.language
-
-        if not _pinned_language and lang not in ("hi", "en"):
-            return None, lang
-        return text, lang
-    finally:
-        try:
-            Path(tmp_path).unlink()
-        except OSError:
-            pass
+    if not _pinned_language and lang not in ("hi", "en"):
+        return None, lang
+    return text, lang

@@ -37,3 +37,6 @@ logs/
 # ---------- Project-specific ----------
 # Per-machine config; ship config.example.ini instead
 config.ini
+
+# Voice model assets — too large for GitHub; fetched via pull scripts
+voices/

@@ -25,6 +25,8 @@ from typing import Optional
 
 import numpy as np
 
+import kokoro_engine
+
 log = logging.getLogger("maya-server")
 
 # Devanagari Unicode range — anything in here flips the route to Hindi.
@@ -35,10 +37,6 @@ _piper_bin: Optional[str] = None
 _voice_en: Optional[Path] = None
 _voice_hi: Optional[Path] = None
 
-# Kokoro ONNX (preferred English engine)
-_kokoro = None
-_kokoro_voice = "af_heart"
-
 
 def init(
     voice_path_en: str,
@@ -48,8 +46,13 @@ def init(
     kokoro_voice_name: str = "af_heart",
 ) -> None:
     """Discover both back ends. Logs a warning instead of raising so
-    the server still starts even if some pieces are missing."""
-    global _piper_bin, _voice_en, _voice_hi, _kokoro, _kokoro_voice
+    the server still starts even if some pieces are missing.
+
+    Kokoro is loaded via the shared `kokoro_engine` module — calling
+    init() in both tts.py and streaming_tts.py is safe and only
+    materialises one Kokoro instance behind the scenes.
+    """
+    global _piper_bin, _voice_en, _voice_hi
 
     _piper_bin = shutil.which("piper")
     if not _piper_bin:
@@ -69,25 +72,16 @@ def init(
         else:
             log.warning(f"Piper Hindi voice missing at {p} — Hindi TTS disabled.")
 
-    if kokoro_model and kokoro_voices:
-        try:
-            from kokoro_onnx import Kokoro  # type: ignore
-            mp, vp = Path(kokoro_model), Path(kokoro_voices)
-            if mp.exists() and vp.exists():
-                _kokoro = Kokoro(str(mp), str(vp))
-                _kokoro_voice = kokoro_voice_name
-                log.info(f"Kokoro English TTS ready (voice={kokoro_voice_name}).")
-            else:
-                log.warning(
-                    f"Kokoro files missing — model exists: {mp.exists()}, "
-                    f"voices exists: {vp.exists()}. English will use Piper."
-                )
-        except Exception as e:
-            log.warning(f"Kokoro init failed ({e}) — English will use Piper.")
+    # Shared Kokoro instance — second caller is a no-op.
+    kokoro_engine.init(kokoro_model, kokoro_voices, kokoro_voice_name)
 
 
 def is_available() -> bool:
-    return _kokoro is not None or _voice_en is not None or _voice_hi is not None
+    return (
+        kokoro_engine.is_available()
+        or _voice_en is not None
+        or _voice_hi is not None
+    )
 
 
 def detect_lang(text: str) -> str:
@@ -107,7 +101,7 @@ def synthesize(text: str) -> bytes:
         return _synth_piper(text, _voice_hi or _voice_en)
 
     # English: prefer Kokoro for naturalness; fall back to Piper if needed.
-    if _kokoro is not None:
+    if kokoro_engine.is_available():
         wav = _synth_kokoro(text)
         if wav:
             return wav
@@ -118,9 +112,12 @@ def synthesize(text: str) -> bytes:
 # back-end helpers
 # --------------------------------------------------------------------------
 def _synth_kokoro(text: str) -> bytes:
+    kokoro = kokoro_engine.get_instance()
+    if kokoro is None:
+        return b""
     try:
-        samples, rate = _kokoro.create(
-            text, voice=_kokoro_voice, speed=1.0, lang="en-us"
+        samples, rate = kokoro.create(
+            text, voice=kokoro_engine.get_voice_name(), speed=1.0, lang="en-us"
         )
     except Exception as e:
         log.warning(f"Kokoro synth failed: {e}")
