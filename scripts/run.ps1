@@ -1,13 +1,14 @@
 # ============================================================
 # Maya AI Receptionist -- Server Launcher (PowerShell)
 # ============================================================
-# Usage: .\run.ps1
+# Usage:  .\scripts\run.ps1
 # ============================================================
 $ErrorActionPreference = 'Stop'
-Set-Location -Path $PSScriptRoot
+$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+Set-Location -Path $RepoRoot
 
 if (-not (Test-Path .\venv\Scripts\Activate.ps1)) {
-    Write-Error "Virtual environment not found. Run install.ps1 first."
+    Write-Error "Virtual environment not found. Run .\scripts\setup.ps1 first."
     exit 1
 }
 

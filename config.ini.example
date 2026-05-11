@@ -64,17 +64,13 @@ language = en
 # becomes the universal fallback). When everything fails the Pi's
 # local Piper handles that single response.
 #
-# Files needed:
+# Files needed (all provisioned by scripts/setup.sh or scripts/setup.ps1):
 #   1. Piper binary on PATH:  https://github.com/rhasspy/piper
 #   2. Piper English voice:   voices/en_US-amy-medium.onnx
-#                             (run install_piper.sh)
 #   3. Piper Hindi voice:     voices/hi_IN-priyamvada-medium.onnx
-#                             (female; matches the Kokoro English
-#                              voice gender; download from
-#                              https://huggingface.co/rhasspy/piper-voices)
+#                             (female; matches the Kokoro English voice gender)
 #   4. Kokoro ONNX model:     voices/kokoro-v1.0.onnx
 #   5. Kokoro voices pack:    voices/voices-v1.0.bin
-#                             (run install_kokoro.sh — pulls (4) and (5)).
 
 # Piper English fallback (also used if Kokoro isn't installed).
 voice_path = voices/en_US-amy-medium.onnx
