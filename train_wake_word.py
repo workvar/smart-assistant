@@ -3,7 +3,8 @@
 Wake Word Trainer — phrase-agnostic
 ====================================
 Trains a custom openWakeWord-compatible ONNX model for any short phrase
-("Hello Maya", "Hello John", "Hey Computer", etc.) using:
+or set of sound-alike phrases ("Hello Milli / Hi Milly / Hello Mille",
+"Hello John", "Hey Computer", etc.) using:
   1. TTS-generated positive samples of the phrase
   2. Silence / pink-noise negative samples
   3. openWakeWord's own audio embedding model (Google speech_embedding) as features
@@ -12,11 +13,16 @@ Trains a custom openWakeWord-compatible ONNX model for any short phrase
 No PyTorch required. Runs in a few minutes on CPU.
 
 Usage:
-    # Train default "Hello Maya"
+    # Train default ("Hello Milli" + sound-alike variants)
     python train_wake_word.py
 
-    # Train a second wake word for the DJ flow
+    # Train a single custom phrase
     python train_wake_word.py --phrase "Hello John" --output hello_john.onnx
+
+    # Train on multiple sound-alike phrases at once (comma-separated)
+    python train_wake_word.py \
+        --phrase "Hello Milli,Hi Milly,Hello Mille,Hi Milli" \
+        --output hello_milli.onnx
 
     # Re-test an existing model
     python train_wake_word.py --output hello_john.onnx --test-only
@@ -24,7 +30,7 @@ Usage:
 After training update config.ini:
     [WAKE_WORD]
     # Multiple models can be listed comma-separated.
-    model = ./hello_maya.onnx, ./hello_john.onnx
+    model = ./hello_milli.onnx, ./hello_john.onnx
     inference_framework = onnx
     threshold = 0.5
 """
@@ -114,18 +120,24 @@ def _say_macos(text: str, out_path: Path, voice: str = "", rate: int = 0):
     aiff.unlink(missing_ok=True)
 
 
-def generate_positive_samples(out_dir: Path, n: int = 60, phrase: str = "Hello Maya") -> list:
+def generate_positive_samples(out_dir: Path, n: int = 60,
+                              phrase: "str | list[str]" = "Hello Milli") -> list:
     import platform
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # Auto-derive a few casing/punctuation variants of the target phrase
-    # so the model isn't over-fit to one TTS prosody.
-    phrases = [
-        phrase,
-        phrase.lower(),
-        phrase + ".",
-        phrase.replace(" ", ", ", 1) if " " in phrase else phrase,
-    ]
+    # Accept either a single phrase or a list of sound-alike phrases.
+    base_phrases = [phrase] if isinstance(phrase, str) else list(phrase)
+
+    # Auto-derive a few casing/punctuation variants per phrase so the
+    # model isn't over-fit to one TTS prosody.
+    phrases = []
+    for p in base_phrases:
+        phrases.extend([
+            p,
+            p.lower(),
+            p + ".",
+            p.replace(" ", ", ", 1) if " " in p else p,
+        ])
     rates   = [110, 130, 150, 170, 190, 210]
 
     # macOS voices that work well
@@ -384,8 +396,11 @@ def test_model(model_path: str, threshold: float = 0.5, duration: int = 30,
 # ---------------------------------------------------------------------------
 def main():
     parser = argparse.ArgumentParser(description="Train a custom wake-word model")
-    parser.add_argument("--phrase",        default="Hello Maya",
-                        help='Wake phrase to train on. Example: --phrase "Hello John"')
+    parser.add_argument("--phrase",        default="Hello Milli,Hi Milli,Hello Milly,Hi Milly,Hello Mille,Hi Mille",
+                        help=('Wake phrase(s) to train on. Comma-separate '
+                              'multiple sound-alike phrases to train one model '
+                              'on all of them. Example: '
+                              '--phrase "Hello Milli,Hi Milly"'))
     parser.add_argument("--output",        default=None,
                         help="Output .onnx path. Defaults to <phrase_snake_case>.onnx")
     parser.add_argument("--n-positive",    type=int, default=60)
@@ -399,9 +414,13 @@ def main():
 
     check_deps()
 
-    # Default output / samples dir derived from the phrase so training
+    # Split comma-separated phrases into a list (single phrase still works).
+    phrase_list = [p.strip() for p in args.phrase.split(",") if p.strip()]
+    primary_phrase = phrase_list[0]
+
+    # Default output / samples dir derived from the FIRST phrase so training
     # multiple wake words doesn't overwrite the previous one's data.
-    slug = args.phrase.strip().lower().replace(",", "").replace(".", "")
+    slug = primary_phrase.lower().replace(".", "")
     slug = "_".join(slug.split())
     output_path = Path(args.output or f"{slug}.onnx")
     samples_dir = Path(args.samples_dir or f"wake_word_samples_{slug}")
@@ -411,12 +430,12 @@ def main():
             print(f"Model not found: {output_path}")
             sys.exit(1)
         test_model(str(output_path), threshold=args.threshold,
-                   duration=args.test_duration, phrase=args.phrase)
+                   duration=args.test_duration, phrase=" / ".join(phrase_list))
         return
 
-    print(f"=== Step 1: Generating TTS positive samples for '{args.phrase}' ===")
+    print(f"=== Step 1: Generating TTS positive samples for {phrase_list} ===")
     pos_files = generate_positive_samples(
-        samples_dir / "positive", n=args.n_positive, phrase=args.phrase
+        samples_dir / "positive", n=args.n_positive, phrase=phrase_list
     )
     if len(pos_files) < 5:
         print("ERROR: too few positive samples. Check TTS setup.")
