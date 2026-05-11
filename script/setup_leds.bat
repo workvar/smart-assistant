@@ -16,7 +16,8 @@ REM ============================================================
 setlocal
 
 set "SCRIPT_DIR=%~dp0"
-set "VENV=%SCRIPT_DIR%venv"
+for %%I in ("%SCRIPT_DIR%..") do set "PROJECT_DIR=%%~fI"
+set "VENV=%PROJECT_DIR%\venv"
 
 echo ============================================================
 echo   Maya AI - LED setup (Windows)
@@ -73,7 +74,7 @@ echo.
 echo     [HEALTH]
 echo     check_interval = 600
 echo.
-echo Drop easter-egg songs into:  %SCRIPT_DIR%media\
+echo Drop easter-egg songs into:  %PROJECT_DIR%\media\
 echo     party.mp3    - "It's party time"
 echo     birthday.mp3 - "Sing happy birthday"
 echo.

@@ -1,9 +1,11 @@
 #!/bin/bash
 # Bootstrap a Python venv for the Maya AI client.
-# Usage:  ./createVirtualEnv.sh
+# Usage:  ./script/createVirtualEnv.sh
 set -e
 
-cd "$(dirname "$0")"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+cd "$PROJECT_DIR"
 VENV_DIR="venv"
 
 # Recreate cleanly

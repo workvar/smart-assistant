@@ -4,7 +4,7 @@ REM Bootstrap a Python venv for the Maya AI client (Windows).
 REM Usage:  createVirtualEnv.bat
 REM ============================================================
 setlocal enabledelayedexpansion
-cd /d "%~dp0"
+cd /d "%~dp0.."
 
 set VENV_DIR=venv
 

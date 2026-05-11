@@ -7,7 +7,7 @@ REM           https://www.python.org/downloads/windows/
 REM ============================================================
 
 setlocal enabledelayedexpansion
-cd /d "%~dp0"
+cd /d "%~dp0.."
 
 echo ============================================
 echo   Maya AI Receptionist -- Windows Setup

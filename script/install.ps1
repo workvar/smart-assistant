@@ -5,7 +5,7 @@
 #   Set-ExecutionPolicy -Scope Process Bypass; .\install.ps1
 # ============================================================
 $ErrorActionPreference = 'Stop'
-Set-Location -Path $PSScriptRoot
+Set-Location -Path (Join-Path $PSScriptRoot '..')
 
 Write-Host "============================================"
 Write-Host "  Maya AI Receptionist -- Windows Setup"

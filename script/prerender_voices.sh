@@ -16,15 +16,16 @@
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-VENV="$SCRIPT_DIR/venv"
+PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+VENV="$PROJECT_DIR/venv"
 
 if [ ! -d "$VENV" ]; then
     echo "Virtual environment not found at: $VENV"
-    echo "Run install.sh first."
+    echo "Run script/install.sh first."
     exit 1
 fi
 
 # shellcheck source=/dev/null
 source "$VENV/bin/activate"
-cd "$SCRIPT_DIR"
+cd "$PROJECT_DIR"
 exec python prerender_voices.py "$@"

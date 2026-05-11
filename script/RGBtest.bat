@@ -18,16 +18,17 @@ REM ============================================================
 setlocal
 
 set "SCRIPT_DIR=%~dp0"
-set "VENV=%SCRIPT_DIR%venv"
+for %%I in ("%SCRIPT_DIR%..") do set "PROJECT_DIR=%%~fI"
+set "VENV=%PROJECT_DIR%\venv"
 
 if not exist "%VENV%\Scripts\activate.bat" (
     echo Virtual environment not found at: %VENV%
-    echo Run install.bat first, then setup_leds.bat, then re-run this script.
+    echo Run script\install.bat first, then script\setup_leds.bat, then re-run this script.
     exit /b 1
 )
 
 call "%VENV%\Scripts\activate.bat"
-cd /d "%SCRIPT_DIR%"
+cd /d "%PROJECT_DIR%"
 python rgb_test.py %*
 set EXITCODE=%ERRORLEVEL%
 

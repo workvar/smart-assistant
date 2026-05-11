@@ -20,7 +20,8 @@
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-VENV="$SCRIPT_DIR/venv"
+PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+VENV="$PROJECT_DIR/venv"
 
 echo "============================================================"
 echo "  Maya AI — LED setup"
@@ -52,7 +53,7 @@ echo
 echo "[3/3] Verifying Python LED libraries in venv..."
 if [ ! -d "$VENV" ]; then
     echo "      Virtual environment not found at: $VENV"
-    echo "      Run install.sh first."
+    echo "      Run script/install.sh first."
     exit 1
 fi
 
@@ -94,7 +95,7 @@ echo
 echo "    [HEALTH]"
 echo "    check_interval = 600"
 echo
-echo "Drop your easter-egg songs into:  $SCRIPT_DIR/media/"
+echo "Drop your easter-egg songs into:  $PROJECT_DIR/media/"
 echo "    party.mp3   — \"It's party time\""
 echo "    birthday.mp3 — \"Sing happy birthday\""
 echo

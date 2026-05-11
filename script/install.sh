@@ -5,10 +5,14 @@
 # Raspberry Pi OS (Bookworm/64-bit), Ubuntu/Debian, macOS 12+
 #
 # Usage:
-#   chmod +x install.sh && ./install.sh
+#   chmod +x script/install.sh && ./script/install.sh
 # ============================================================
 
 set -e
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+cd "$PROJECT_DIR"
 
 echo "============================================"
 echo "  Maya AI Receptionist — Client Setup"
