@@ -515,4 +515,12 @@ if __name__ == "__main__":
         port=SERVER_PORT,
         reload=False,
         log_level=LOG_LEVEL.lower(),
+        # Disable websockets' built-in keepalive ping. With high-throughput
+        # binary streaming (TTS PCM chunks), the legacy `websockets` impl
+        # races the in-flight `send_bytes` drain against its own PING write
+        # and crashes with `AssertionError` in `_drain_helper`. The Pi opens
+        # a fresh per-turn socket and closes it on `audio_end`, so the
+        # connection never needs keepalive pings.
+        ws_ping_interval=None,
+        ws_ping_timeout=None,
     )
