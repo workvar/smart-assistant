@@ -34,6 +34,7 @@ import httpx
 import uvicorn
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
 from pydantic import BaseModel
 
 import asr
@@ -495,6 +496,24 @@ async def handle_audio_query(
         language=lang,
         audio_b64=audio_b64,
     )
+
+
+@app.post("/tts")
+async def synth_tts(payload: dict):
+    """Render arbitrary text to WAV bytes using the server's Kokoro/Piper TTS.
+
+    Used by the Pi to pre-render fixed phrases (STARTUP, CHECKING, etc.)
+    with the natural Kokoro voice and cache them locally — so the Pi
+    doesn't have to fall back to its robotic local espeak. Returns the
+    WAV as `audio/wav` bytes, or 503 if server TTS isn't initialised.
+    """
+    text = (payload.get("text") or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Empty text.")
+    audio = server_tts.synthesize(text)
+    if not audio:
+        raise HTTPException(status_code=503, detail="Server TTS unavailable.")
+    return Response(content=audio, media_type="audio/wav")
 
 
 @app.get("/health")
