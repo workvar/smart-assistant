@@ -38,6 +38,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 import asr
 import easter_eggs
 import streaming_tts
+from text_cleaner import clean_for_tts
 
 log = logging.getLogger("maya-server")
 
@@ -163,8 +164,13 @@ async def converse(ws: WebSocket):
                     if not force and len(text_chunk) < _MIN_FLUSH_CHARS:
                         return
                     sentence.clear()
+                    # Strip markdown (`**bold**`, `*italic*`, bullets, etc.)
+                    # so TTS doesn't pronounce "asterisk asterisk ...".
+                    spoken = clean_for_tts(text_chunk)
+                    if not spoken:
+                        return
                     async for pcm in streaming_tts.synthesize_stream_async(
-                        text_chunk
+                        spoken
                     ):
                         await ws.send_bytes(pcm)
 
@@ -175,7 +181,10 @@ async def converse(ws: WebSocket):
                         await flush(force=False)
 
                 await flush(force=True)
-                await ws.send_json({"type": "audio_end", "response": full_response})
+                # Send the cleaned text back too — the Pi logs/displays this.
+                await ws.send_json(
+                    {"type": "audio_end", "response": clean_for_tts(full_response)}
+                )
 
             elif kind == "stop":
                 log.info("[ws] client requested stop")
