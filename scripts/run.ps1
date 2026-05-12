@@ -7,10 +7,11 @@
 #   .\run.ps1 --test-tts       # test TTS
 # ============================================================
 $ErrorActionPreference = 'Stop'
-Set-Location -Path $PSScriptRoot
+$ProjectDir = Split-Path -Parent $PSScriptRoot
+Set-Location -Path $ProjectDir
 
 if (-not (Test-Path .\venv\Scripts\Activate.ps1)) {
-    Write-Error "Virtual environment not found. Run install.ps1 first."
+    Write-Error "Virtual environment not found at $ProjectDir\venv. Run scripts\install.ps1 first."
     exit 1
 }
 

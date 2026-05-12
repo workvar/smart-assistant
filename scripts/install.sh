@@ -5,7 +5,7 @@
 # Raspberry Pi OS (Bookworm/64-bit), Ubuntu/Debian, macOS 12+
 #
 # Usage:
-#   chmod +x script/install.sh && ./script/install.sh
+#   chmod +x scripts/install.sh && ./scripts/install.sh
 # ============================================================
 
 set -e

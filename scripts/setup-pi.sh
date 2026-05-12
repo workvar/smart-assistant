@@ -15,10 +15,10 @@
 #
 # Usage:
 #   chmod +x script/setup-pi.sh
-#   ./script/setup-pi.sh                 # interactive
-#   ./script/setup-pi.sh --yes           # accept all defaults
-#   ./script/setup-pi.sh --skip-leds     # headless build, no LEDs
-#   ./script/setup-pi.sh --skip-autostart
+#   ./scripts/setup-pi.sh                 # interactive
+#   ./scripts/setup-pi.sh --yes           # accept all defaults
+#   ./scripts/setup-pi.sh --skip-leds     # headless build, no LEDs
+#   ./scripts/setup-pi.sh --skip-autostart
 #
 # Run from the repo root, or from anywhere — paths are derived
 # from the script's own location.
@@ -88,7 +88,7 @@ if [ "$SKIP_LEDS" -eq 0 ]; then
     if confirm "Install LED stack now?" Y; then
         bash "$SCRIPT_DIR/setup_leds.sh"
     else
-        echo "Skipped. Re-run later with: ./script/setup_leds.sh"
+        echo "Skipped. Re-run later with: ./scripts/setup_leds.sh"
     fi
 else
     echo "[2/4] LED setup skipped (--skip-leds)."
@@ -99,7 +99,7 @@ if [ "$SKIP_VOICES" -eq 0 ]; then
     if confirm "Pre-render voice cache now? (faster first boot)" Y; then
         bash "$SCRIPT_DIR/prerender_voices.sh"
     else
-        echo "Skipped. Re-run later with: ./script/prerender_voices.sh"
+        echo "Skipped. Re-run later with: ./scripts/prerender_voices.sh"
     fi
 else
     echo "[3/4] Voice pre-render skipped (--skip-voices)."
@@ -144,7 +144,7 @@ Next steps:
      mic device index, and LED settings.
   2. List audio devices:  ./run.sh --list-devices
   3. Launch Maya:         ./run.sh
-  4. Optional LED smoke test: ./script/RGBtest.sh
+  4. Optional LED smoke test: ./scripts/RGBtest.sh
 
 Logs (if started via systemd):
   journalctl -u maya-client -f

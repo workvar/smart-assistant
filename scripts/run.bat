@@ -9,13 +9,13 @@ REM   run.bat --test-tts         -- verify text-to-speech
 REM   run.bat --config my.ini    -- custom config file
 REM ============================================================
 setlocal
-cd /d "%~dp0"
+cd /d "%~dp0.."
 
-set VENV=%~dp0venv
+set VENV=%cd%\venv
 
 if not exist "%VENV%\Scripts\activate.bat" (
     echo Virtual environment not found at "%VENV%".
-    echo Run install.bat first.
+    echo Run scripts\install.bat first.
     exit /b 1
 )
 

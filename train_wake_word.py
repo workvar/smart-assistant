@@ -42,6 +42,12 @@ import time
 import wave
 from pathlib import Path
 
+# IMPORTANT: tune the host (set BLAS thread caps on Pi) BEFORE importing
+# numpy / scipy / sklearn / onnxruntime — those libs read the env vars once
+# at import time.
+from platform_check import apply_pi_runtime_tuning, make_ort_session_options
+_HOST_CFG = apply_pi_runtime_tuning()
+
 import numpy as np
 
 # ---------------------------------------------------------------------------
@@ -344,9 +350,10 @@ def export_onnx(pipe, output_path: Path, graph_name: str = "wake_word"):
     model.ir_version = 8
     onnx.checker.check_model(model)
 
-    # Quick sanity check
+    # Quick sanity check (use host-tuned session options on Pi)
     import onnxruntime as ort
-    sess    = ort.InferenceSession(model.SerializeToString())
+    sess    = ort.InferenceSession(model.SerializeToString(),
+                                   sess_options=make_ort_session_options(_HOST_CFG))
     dummy   = np.zeros((1, N_FRAMES, EMBED_DIM), dtype=np.float32)
     result  = sess.run(None, {"x": dummy})
     assert result[0].shape == (1, 1), f"Unexpected output shape: {result[0].shape}"
@@ -368,7 +375,8 @@ def test_model(model_path: str, threshold: float = 0.5, duration: int = 30,
     print(f"\nListening for '{phrase}' for {duration}s — say it now!")
     print("(Ctrl-C to stop early)\n")
 
-    m      = Model(wakeword_models=[model_path], inference_framework="onnx")
+    m      = Model(wakeword_models=[model_path],
+                   inference_framework=_HOST_CFG["inference_framework"])
     pa     = pyaudio.PyAudio()
     stream = pa.open(rate=SAMPLE_RATE, channels=1, format=pyaudio.paInt16,
                      input=True, frames_per_buffer=CHUNK)
@@ -406,7 +414,7 @@ def main():
     parser.add_argument("--n-positive",    type=int, default=60)
     parser.add_argument("--n-negative",    type=int, default=300)
     parser.add_argument("--samples-dir",   default=None,
-                        help="Sample staging dir. Default: wake_word_samples_<phrase>")
+                        help="Sample staging dir. Default: wake_word_samples/<phrase>")
     parser.add_argument("--threshold",     type=float, default=0.5)
     parser.add_argument("--test-only",     action="store_true")
     parser.add_argument("--test-duration", type=int, default=30)
@@ -423,7 +431,7 @@ def main():
     slug = primary_phrase.lower().replace(".", "")
     slug = "_".join(slug.split())
     output_path = Path(args.output or f"{slug}.onnx")
-    samples_dir = Path(args.samples_dir or f"wake_word_samples_{slug}")
+    samples_dir = Path(args.samples_dir or f"wake_word_samples/{slug}")
 
     if args.test_only:
         if not output_path.exists():
@@ -446,7 +454,7 @@ def main():
 
     print("\n=== Step 3: Loading openWakeWord embedding model ===")
     from openwakeword.utils import AudioFeatures
-    preprocessor = AudioFeatures(inference_framework="onnx")
+    preprocessor = AudioFeatures(inference_framework=_HOST_CFG["inference_framework"])
 
     print("\n=== Step 4: Extracting features ===")
     X, y = build_dataset(pos_files, neg_files, preprocessor)
