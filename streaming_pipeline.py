@@ -145,6 +145,11 @@ class StreamingPipeline:
             "easter_egg": "",
         }
 
+        # Set once the first PCM frame arrives so `on_audio_start` (which
+        # the caller uses to stop the thinking-sound) fires on real audio,
+        # not the `audio_start` JSON header that precedes it by 100-300ms.
+        first_audio_seen = False
+
         try:
             ws.send(json.dumps({"type": "start", "session_id": session_id}))
 
@@ -191,16 +196,13 @@ class StreamingPipeline:
                                 f"persistent player is {player._rate} — "
                                 "audio may sound off-pitch."
                             )
-                        log.info("Streaming server response...")
+                        # NOTE: `audio_start` is just the JSON header — the
+                        # first PCM packet still hasn't arrived. We start the
+                        # output stream now (so feed() is ready) but defer
+                        # `on_audio_start` (which kills the thinking-sound)
+                        # until the first binary frame lands below.
                         player.start()
                         player_started = True
-                        if on_audio_start:
-                            try:
-                                on_audio_start()
-                            except Exception:
-                                log.debug(
-                                    "on_audio_start callback raised", exc_info=True
-                                )
                     elif t == "audio_end":
                         result["response"] = msg.get("response", "")
                         if player_started:
@@ -231,6 +233,17 @@ class StreamingPipeline:
 
                 elif opcode == websocket.ABNF.OPCODE_BINARY:
                     if player_started:
+                        if not first_audio_seen:
+                            first_audio_seen = True
+                            log.info("Streaming server response...")
+                            if on_audio_start:
+                                try:
+                                    on_audio_start()
+                                except Exception:
+                                    log.debug(
+                                        "on_audio_start callback raised",
+                                        exc_info=True,
+                                    )
                         player.feed(data)
                     else:
                         log.warning("[ws] received audio before audio_start")
