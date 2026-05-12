@@ -116,33 +116,66 @@ def _aplay_cmd(extra: list[str]) -> list[str]:
 
 
 def _speak_piper(text: str) -> None:
-    """Pipe Piper output directly into aplay (raw 22050 Hz mono S16_LE)."""
-    piper = subprocess.Popen(
-        [_resolve_piper(), "--model", str(_VOICE_PATH), "--output-raw"],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-    )
-    aplay = subprocess.Popen(
-        _aplay_cmd(["-r", "22050", "-f", "S16_LE", "-t", "raw", "-"]),
-        stdin=piper.stdout,
-        stderr=subprocess.DEVNULL,
-    )
-    _register(piper)
-    _register(aplay)
-    try:
-        assert piper.stdin is not None
+    """Pipe Piper output directly into aplay (raw 22050 Hz mono S16_LE).
+
+    Captures aplay stderr (instead of /dev/null) so ALSA open failures
+    on the configured `plughw:` device surface as a real log line, and
+    so we can transparently retry on the `default` device if needed.
+    """
+    aplay_args = ["-r", "22050", "-f", "S16_LE", "-t", "raw", "-"]
+
+    def _try(cmd: list[str]) -> tuple[int, str]:
+        piper = subprocess.Popen(
+            [_resolve_piper(), "--model", str(_VOICE_PATH), "--output-raw"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+        aplay = subprocess.Popen(
+            cmd,
+            stdin=piper.stdout,
+            stderr=subprocess.PIPE,
+        )
+        # piper.stdout is now owned by aplay; close our handle so the
+        # broken-pipe propagates correctly when aplay exits early.
+        if piper.stdout is not None:
+            piper.stdout.close()
+        _register(piper)
+        _register(aplay)
+        err = b""
         try:
-            piper.stdin.write(text.encode())
-            piper.stdin.close()
-        except (BrokenPipeError, OSError):
-            # Playback was interrupted (stop_playback killed the chain).
-            pass
-        aplay.wait()
-        piper.wait()
-    finally:
-        _unregister(piper)
-        _unregister(aplay)
+            assert piper.stdin is not None
+            try:
+                piper.stdin.write(text.encode())
+                piper.stdin.close()
+            except (BrokenPipeError, OSError):
+                # Playback was interrupted (stop_playback killed the chain).
+                pass
+            _, err = aplay.communicate()
+            piper.wait()
+        finally:
+            _unregister(piper)
+            _unregister(aplay)
+        return aplay.returncode, err.decode("utf-8", "replace") if err else ""
+
+    rc, err = _try(_aplay_cmd(aplay_args))
+    if rc == 0 or not _aplay_device:
+        if rc != 0:
+            log.warning(
+                "live TTS aplay failed (rc=%d) on '<default>': %s",
+                rc, err.strip() or "<no stderr>",
+            )
+        return
+
+    log.warning(
+        "live TTS aplay failed (rc=%d) on device %r: %s — retrying on default.",
+        rc, _aplay_device, err.strip() or "<no stderr>",
+    )
+    rc2, err2 = _try(["aplay", "-q"] + aplay_args)
+    if rc2 == 0:
+        log.info("live TTS fell back to system default device successfully.")
+    else:
+        log.warning("live TTS aplay fallback also failed: %s", err2.strip())
 
 
 # ---------- pyttsx3 fallback ----------
