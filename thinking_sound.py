@@ -80,14 +80,20 @@ class ThinkingSound:
         self._stop_event.clear()
         self._thread = threading.Thread(target=self._play_loop, daemon=True)
         self._thread.start()
-        log.info("Thinking sound started.")
+        log.debug("Thinking sound started.")
 
     def stop(self):
+        # Only log when something was actually running. The main loop calls
+        # `stop()` defensively at the top of every iteration (and at several
+        # safety-net points per turn) — logging each one at INFO drowned out
+        # the "Listening for wake word..." message at turn end.
+        was_running = self._thread is not None
         self._stop_event.set()
         if self._thread:
             self._thread.join(timeout=1.5)
             self._thread = None
-        log.info("Thinking sound stopped.")
+        if was_running:
+            log.debug("Thinking sound stopped.")
 
     def shutdown(self) -> None:
         """Close the persistent stream. Call once at app shutdown."""

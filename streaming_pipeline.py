@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import logging
+import sys
 from typing import Optional, TypedDict
 
 import pyaudio
@@ -149,6 +150,9 @@ class StreamingPipeline:
         # the caller uses to stop the thinking-sound) fires on real audio,
         # not the `audio_start` JSON header that precedes it by 100-300ms.
         first_audio_seen = False
+        # Set once we've written the "Maya >" prefix for this turn's
+        # live token stream — keeps the inline `sys.stdout.write` clean.
+        token_stream_started = False
 
         try:
             ws.send(json.dumps({"type": "start", "session_id": session_id}))
@@ -188,6 +192,17 @@ class StreamingPipeline:
                                 log.info("on_transcript signalled abort — closing WS.")
                                 result["aborted"] = True
                                 break
+                    elif t == "token":
+                        # Live token mirror from the server's LLM stream —
+                        # write inline so the console shows the response
+                        # being typed out word-by-word, like a chat UI.
+                        chunk = msg.get("text", "")
+                        if chunk:
+                            if not token_stream_started:
+                                sys.stdout.write("Maya > ")
+                                token_stream_started = True
+                            sys.stdout.write(chunk)
+                            sys.stdout.flush()
                     elif t == "audio_start":
                         rate = int(msg.get("sample_rate", 22050))
                         if rate != player._rate:
@@ -267,6 +282,11 @@ class StreamingPipeline:
                 player.join(timeout=2.0)
             raise StreamingUnavailable(f"ws turn failed: {e}") from e
         finally:
+            # Always close the inline token stream with a newline on any
+            # exit path so the next log line doesn't append to "Maya > ...".
+            if token_stream_started:
+                sys.stdout.write("\n")
+                sys.stdout.flush()
             try:
                 ws.close()
             except Exception:
