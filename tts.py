@@ -20,6 +20,17 @@ log = logging.getLogger(__name__)
 # Voice model path — relative to this file.
 _VOICE_PATH = Path(__file__).parent / "voices" / "en_US-amy-medium.onnx"
 
+# Optional URL of the Maya server — when set, `synthesize_to_wav` prefers
+# the server's Kokoro voice (natural English) over Piper/espeak locally.
+# Set at client startup via `set_server_url(...)`. Empty = disabled.
+_server_url: str = ""
+
+
+def set_server_url(base_url: str) -> None:
+    """Tell this module which Maya server to use for cache pre-rendering."""
+    global _server_url
+    _server_url = (base_url or "").rstrip("/")
+
 # `shutil.which` was previously called at import time, which forked /
 # stat'd PATH on every import of this module (phrase_cache, interrupt,
 # media_player, client). Defer it to first use and cache the result so
@@ -263,20 +274,48 @@ def speak(text: str) -> None:
     _speak_pyttsx(text)
 
 
+def _synthesize_via_server(text: str, output_path: Path) -> bool:
+    """Ask the Maya server to render `text` with its Kokoro voice."""
+    if not _server_url:
+        return False
+    try:
+        import requests  # local import to keep cold-start fast
+        r = requests.post(
+            f"{_server_url}/tts",
+            json={"text": text},
+            timeout=30,
+        )
+        if r.status_code != 200 or not r.content:
+            log.debug(
+                "server /tts returned %d for %r", r.status_code, text[:40]
+            )
+            return False
+        output_path.write_bytes(r.content)
+        return output_path.stat().st_size > 100
+    except Exception as e:
+        log.debug("server /tts failed for %r: %s", text[:40], e)
+        return False
+
+
 def synthesize_to_wav(text: str, output_path) -> bool:
     """Render `text` to a WAV file. Returns True on success.
 
-    Prefers Piper (neural, natural). Falls back to espeak-ng / espeak so
-    the phrase cache can still be built on Pis that don't have Piper
-    installed — cached WAVs are then played through our `aplay` path
-    with proper device targeting, instead of going through live TTS
-    every time (which on this Pi explodes with `aplay: audio open
-    error 524` because espeak's internal player hits a broken ALSA
-    default config).
+    Priority order (best voice first):
+      1. Maya server `/tts` (Kokoro — natural English)
+      2. Local Piper (neural, natural)
+      3. espeak-ng / espeak (robotic but always works)
+
+    Cached WAVs are played through our `aplay` path with proper device
+    targeting, so once a phrase is rendered once we never fall back to
+    live TTS for it.
     """
     if not text.strip():
         return False
     output_path = Path(output_path)
+
+    # 1. Try the server (natural Kokoro voice).
+    if _synthesize_via_server(text, output_path):
+        return True
 
     if _piper_available():
         try:

@@ -462,6 +462,10 @@ def main():
 
     # Initialise components
     speaker     = Speaker(rate=tts_rate, volume=tts_volume)
+    # Tell the TTS module where the Maya server is so phrase pre-rendering
+    # can use the server's natural Kokoro voice instead of the local
+    # robotic espeak fallback (when Piper isn't installed on the Pi).
+    tts_engine.set_server_url(f"http://{server_host}:{server_port}")
     # Pre-render every fixed phrase to a WAV so each utterance during the
     # main loop is just an `aplay` call (no Piper subprocess spinup).
     speaker.prerender(phrases.all_phrases())
