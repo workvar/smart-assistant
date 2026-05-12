@@ -177,6 +177,13 @@ async def converse(ws: WebSocket):
                 async for token in run_llm_stream(transcript, session_id):
                     full_response += token
                     sentence.append(token)
+                    # Mirror the LLM stream to the Pi for live console
+                    # display — Pi prints these inline as they arrive.
+                    try:
+                        await ws.send_json({"type": "token", "text": token})
+                    except Exception:
+                        # Don't let console-mirror errors break TTS.
+                        log.debug("token mirror send failed", exc_info=True)
                     if _SENTENCE_END.search(token):
                         await flush(force=False)
 
