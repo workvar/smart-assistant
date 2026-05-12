@@ -178,7 +178,56 @@ def _speak_piper(text: str) -> None:
         log.warning("live TTS aplay fallback also failed: %s", err2.strip())
 
 
-# ---------- pyttsx3 fallback ----------
+# ---------- espeak fallback (used when Piper isn't installed) ----------
+# pyttsx3 → espeak on Linux invokes its own internal aplay against the
+# system default ALSA device — which on this Pi is misconfigured (the
+# journal is full of "Unknown PCM" config errors) so it dies with
+# `aplay: audio open error: Unknown error 524`. Bypass pyttsx3 entirely:
+# call espeak ourselves to produce WAV bytes and play them through our
+# own aplay path, which already targets the auto-detected `plughw:` jack
+# and has stderr capture + default-device fallback.
+
+def _resolve_espeak() -> Optional[str]:
+    """Locate the espeak binary, preferring espeak-ng. Cached after first hit."""
+    return shutil.which("espeak-ng") or shutil.which("espeak")
+
+
+def _espeak_to_wav_bytes(text: str) -> bytes:
+    """Run `espeak --stdout` and return the WAV blob it produces."""
+    bin_path = _resolve_espeak()
+    if not bin_path:
+        return b""
+    try:
+        proc = subprocess.run(
+            [bin_path, "--stdout", text],
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+    except Exception as e:
+        log.warning("espeak invocation failed: %s", e)
+        return b""
+    if proc.returncode != 0:
+        log.warning(
+            "espeak exited rc=%d: %s",
+            proc.returncode,
+            (proc.stderr or b"").decode("utf-8", "replace").strip(),
+        )
+    return proc.stdout or b""
+
+
+def _speak_espeak(text: str) -> bool:
+    """Synthesize with espeak and play through our aplay path. True on success."""
+    wav = _espeak_to_wav_bytes(text)
+    if not wav:
+        return False
+    try:
+        return _aplay_with_fallback([], stdin_data=wav)
+    except FileNotFoundError:
+        return False
+
+
+# ---------- pyttsx3 fallback (last resort) ----------
 _pyttsx_engine = None
 
 
@@ -191,6 +240,10 @@ def _get_pyttsx_engine():
 
 
 def _speak_pyttsx(text: str) -> None:
+    # Prefer our explicit espeak → aplay chain (uses the auto-detected
+    # `plughw:` jack instead of espeak's own broken-default open).
+    if _resolve_espeak() and _speak_espeak(text):
+        return
     eng = _get_pyttsx_engine()
     eng.say(text)
     eng.runAndWait()
@@ -211,28 +264,52 @@ def speak(text: str) -> None:
 
 
 def synthesize_to_wav(text: str, output_path) -> bool:
-    """Render `text` to a WAV file using Piper. Returns True on success.
+    """Render `text` to a WAV file. Returns True on success.
 
-    Used by the phrase cache to pre-render fixed greetings at startup so
-    that the hot path can skip Piper's subprocess startup. Returns False
-    if Piper isn't available or synthesis failed — callers should then
-    fall back to live `speak()`.
+    Prefers Piper (neural, natural). Falls back to espeak-ng / espeak so
+    the phrase cache can still be built on Pis that don't have Piper
+    installed — cached WAVs are then played through our `aplay` path
+    with proper device targeting, instead of going through live TTS
+    every time (which on this Pi explodes with `aplay: audio open
+    error 524` because espeak's internal player hits a broken ALSA
+    default config).
     """
-    if not _piper_available() or not text.strip():
+    if not text.strip():
         return False
     output_path = Path(output_path)
+
+    if _piper_available():
+        try:
+            subprocess.run(
+                [_resolve_piper(), "--model", str(_VOICE_PATH),
+                 "--output_file", str(output_path)],
+                input=text.encode(),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=60,
+                check=True,
+            )
+        except Exception as e:
+            log.warning("Piper synthesize_to_wav failed for %r: %s", text[:40], e)
+        else:
+            if output_path.exists() and output_path.stat().st_size > 100:
+                return True
+
+    # Espeak fallback — robotic but functional, and produces a real WAV
+    # we can play deterministically through our aplay path.
+    bin_path = _resolve_espeak()
+    if not bin_path:
+        return False
     try:
         subprocess.run(
-            [_resolve_piper(), "--model", str(_VOICE_PATH),
-             "--output_file", str(output_path)],
-            input=text.encode(),
+            [bin_path, "-w", str(output_path), text],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             timeout=60,
             check=True,
         )
     except Exception as e:
-        log.warning("synthesize_to_wav failed for %r: %s", text[:40], e)
+        log.warning("espeak synthesize_to_wav failed for %r: %s", text[:40], e)
         return False
     return output_path.exists() and output_path.stat().st_size > 100
 
