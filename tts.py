@@ -204,63 +204,90 @@ def synthesize_to_wav(text: str, output_path) -> bool:
     return output_path.exists() and output_path.stat().st_size > 100
 
 
+def _run_aplay(cmd: list[str], stdin_data: bytes | None = None) -> tuple[int, str]:
+    """Run an aplay command, return (returncode, stderr_text).
+
+    Captures stderr so the caller can detect ALSA open failures
+    ("Unknown error 524", "Device or resource busy", etc.) instead of
+    silently dropping the playback.
+    """
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.PIPE if stdin_data is not None else subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+    )
+    _register(proc)
+    try:
+        _, stderr = proc.communicate(stdin_data)
+    except Exception:
+        proc.kill()
+        proc.wait()
+        raise
+    finally:
+        _unregister(proc)
+    return proc.returncode, (stderr.decode("utf-8", "replace") if stderr else "")
+
+
+def _aplay_with_fallback(extra: list[str], stdin_data: bytes | None = None) -> bool:
+    """Try the configured aplay device; on ALSA open failure, retry on `default`.
+
+    Error 524 (ENOTSUPP) and similar open errors usually mean the
+    `plughw:` device the auto-detector picked is being held by
+    PyAudio (the wake-cue / thinking-sound / streaming-player streams).
+    The system `default` device routes through ALSA's `dmix` plugin,
+    which mixes multiple openers — so the retry almost always succeeds.
+    """
+    rc, err = _run_aplay(_aplay_cmd(extra), stdin_data)
+    if rc == 0:
+        return True
+
+    # Anything non-zero is a failed play — log it and try `default`.
+    log.warning(
+        "aplay failed (rc=%d) on device %r: %s",
+        rc, _aplay_device or "<default>", err.strip() or "<no stderr>",
+    )
+    if not _aplay_device:
+        return False  # already on default; nothing more to try
+
+    fallback_cmd = ["aplay", "-q"] + extra
+    rc2, err2 = _run_aplay(fallback_cmd, stdin_data)
+    if rc2 == 0:
+        log.info("aplay fell back to system default device successfully.")
+        return True
+    log.warning("aplay fallback to default also failed: %s", err2.strip())
+    return False
+
+
 def play_wav_blocking(wav_path) -> None:
     """Play a WAV file via aplay (blocking). No-op if aplay is missing.
 
-    Uses Popen + wait (instead of subprocess.run) so the process can be
-    registered with the playback registry and killed by stop_playback()
-    when the wake-word interrupt fires mid-phrase.
+    On ALSA failure (device busy, format unsupported), falls back to
+    the system `default` device so the user still hears the phrase.
     """
     try:
-        proc = subprocess.Popen(
-            _aplay_cmd([str(wav_path)]),
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        _aplay_with_fallback([str(wav_path)])
     except FileNotFoundError:
         log.warning("aplay not found; cannot play cached WAV %s", wav_path)
-        return
-    _register(proc)
-    try:
-        proc.wait()
-    finally:
-        _unregister(proc)
 
 
 def play_wav_bytes(data: bytes) -> bool:
     """Pipe a complete WAV blob into aplay. Used for server-rendered TTS.
 
-    Returns True on success, False if aplay isn't available — callers
+    Returns True on success, False if aplay isn't available or the
+    playback failed even after the `default`-device fallback. Callers
     should then fall back to local synthesis (live `speak()`).
     """
     if not data:
         return False
     try:
-        proc = subprocess.Popen(
-            _aplay_cmd([]),
-            stdin=subprocess.PIPE,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        return _aplay_with_fallback([], stdin_data=data)
     except FileNotFoundError:
         log.warning("aplay not found; cannot play server-rendered WAV.")
         return False
-    _register(proc)
-    try:
-        assert proc.stdin is not None
-        try:
-            proc.stdin.write(data)
-            proc.stdin.close()
-        except (BrokenPipeError, OSError):
-            # Playback was interrupted (stop_playback killed aplay).
-            pass
-        proc.wait()
     except Exception as e:
         log.warning(f"play_wav_bytes failed: {e}")
         return False
-    finally:
-        _unregister(proc)
-    return True
 
 
 def engine_name() -> str:
