@@ -1,5 +1,5 @@
-# ============================================================
-# Maya AI Receptionist — one-shot server setup (Windows)
+﻿# ============================================================
+# Maya AI Receptionist - one-shot server setup (Windows)
 # ============================================================
 # Run from PowerShell:
 #   Set-ExecutionPolicy -Scope Process Bypass
@@ -29,7 +29,7 @@ function Section([string]$msg) {
 }
 
 Write-Host "============================================"
-Write-Host "  Maya AI Receptionist — Server Setup"
+Write-Host "  Maya AI Receptionist - Server Setup"
 Write-Host "  $(Get-Date)  |  Windows"
 Write-Host "============================================"
 
@@ -54,7 +54,7 @@ if (-not $SkipVenv) {
     python -m pip install --upgrade pip wheel setuptools
     pip install -r requirements.txt
 } else {
-    Section "[1/4] Python venv — SKIPPED"
+    Section "[1/4] Python venv - SKIPPED"
 }
 
 # ------------------------------------------------------------
@@ -90,7 +90,7 @@ if (-not $SkipPiper) {
 
         $piperExe = Find-PiperExe $PiperRoot
         if (-not $piperExe) {
-            throw "piper.exe not found anywhere under $PiperRoot — inspect $PiperRoot manually."
+            throw "piper.exe not found anywhere under $PiperRoot - inspect $PiperRoot manually."
         }
 
         $PiperBin = $piperExe.Directory.FullName
@@ -111,7 +111,7 @@ if (-not $SkipPiper) {
         Write-Host "Piper OK: $((Get-Command piper).Source)"
     }
 } else {
-    Section "[2/4] Piper binary — SKIPPED"
+    Section "[2/4] Piper binary - SKIPPED"
 }
 
 # ------------------------------------------------------------
@@ -143,7 +143,7 @@ if (-not $SkipVoices) {
     Get-IfMissing "$Kokoro/kokoro-v1.0.onnx"                (Join-Path $VoicesDir 'kokoro-v1.0.onnx')
     Get-IfMissing "$Kokoro/voices-v1.0.bin"                 (Join-Path $VoicesDir 'voices-v1.0.bin')
 } else {
-    Section "[3/4] Voice models — SKIPPED"
+    Section "[3/4] Voice models - SKIPPED"
 }
 
 # ------------------------------------------------------------
@@ -167,7 +167,7 @@ if (-not $SkipOllama) {
         Write-Host "Pulling Ollama model: $Model"
         ollama pull $Model
     } else {
-        Write-Warning "ollama CLI not installed — skipping model pull."
+        Write-Warning "ollama CLI not installed - skipping model pull."
         Write-Host  "  Install from https://ollama.com then run: ollama pull $Model"
     }
 
@@ -176,10 +176,10 @@ if (-not $SkipOllama) {
         Write-Host "Ollama OK on :11434. Available models:"
         $resp.models | ForEach-Object { Write-Host "  - $($_.name)" }
     } catch {
-        Write-Warning "Ollama not reachable on :11434 — start it before launching the server."
+        Write-Warning "Ollama not reachable on :11434 - start it before launching the server."
     }
 } else {
-    Section "[4/4] Ollama — SKIPPED"
+    Section "[4/4] Ollama - SKIPPED"
 }
 
 Write-Host ""
