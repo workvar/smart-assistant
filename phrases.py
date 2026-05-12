@@ -41,7 +41,7 @@ DJ_UNAVAILABLE = "Sorry, music is not available right now."
 CHECKING = (
     "Let me check that for you.",
     "One moment please.",
-    "Let me collect the information for you.",
+    "Let me collect that information for you.",
 )
 
 # Test-mode utterance (not part of the main loop, but still fixed)

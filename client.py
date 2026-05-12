@@ -786,9 +786,25 @@ def main():
 
                         def _on_end_of_speech():
                             # Recording is done; LLM/TTS round-trip
-                            # is in progress. Play a soft repeating
-                            # tone so the user knows we're waiting.
+                            # is in progress.
                             led.set_thinking()
+                            # Speak a short "Checking..." phrase BEFORE
+                            # the thinking tone so the user gets a real
+                            # word, not just a tone. This is the same
+                            # behaviour as the batch /ask_audio path —
+                            # previously only the batch path played it,
+                            # so the default (streaming) path felt
+                            # silent right after the user stopped talking.
+                            # Cached WAV → ~10ms to start, ~1s playback.
+                            # Blocks the WS recv loop for ~1s, which is
+                            # fine: server packets queue in the TCP
+                            # buffer and play immediately after, with
+                            # no overlap against the CHECKING phrase.
+                            speaker.say(
+                                phrases.CHECKING[
+                                    int(time.time()) % len(phrases.CHECKING)
+                                ]
+                            )
                             thinking.start()
 
                         def _on_audio_start():
