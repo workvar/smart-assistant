@@ -542,6 +542,9 @@ def main():
     # word — skips one round of wake-word listening so we go straight
     # back into recording the next query.
     trigger_now = False
+    # One-shot flag so the "Listening for wake word..." status logs once
+    # per idle period (each loop iteration would spam it every chunk).
+    _wake_log_printed = False
 
     # Listening window after a Maya-asked question. If the user starts
     # speaking inside this many seconds, we record their reply without
@@ -717,6 +720,9 @@ def main():
                 trigger_now = False
                 triggered = True
             else:
+                if not _wake_log_printed:
+                    log.info("Listening for wake word...")
+                    _wake_log_printed = True
                 try:
                     raw_chunk = stream.read(chunk_size, exception_on_overflow=False)
                 except Exception as e:
@@ -738,6 +744,7 @@ def main():
 
             if triggered:
                 # 1. Quick non-blocking chirp + BLUE LED while we record.
+                _wake_log_printed = False  # re-arm idle "listening" log
                 wake_cue.play_async()
                 led.set_listening()
 
@@ -840,7 +847,6 @@ def main():
                         # short time without requiring the wake word.
                         if maybe_handle_followup(reply["response"]):
                             trigger_now = True
-                        log.info("Ready. Listening for wake word...")
                         continue
 
                     except StreamingUnavailable as e:
@@ -981,7 +987,6 @@ def main():
                     trigger_now = True
                     continue
 
-                log.info("Ready. Listening for wake word...")
 
     except KeyboardInterrupt:
         log.info("Shutting down Maya client...")

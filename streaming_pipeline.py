@@ -154,6 +154,7 @@ class StreamingPipeline:
 
             # ---- Phase 2: tell the server we're done & receive ----
             ws.send(json.dumps({"type": "end_of_speech"}))
+            log.info("Waiting for response from server...")
             if on_end_of_speech:
                 try:
                     on_end_of_speech()
@@ -190,6 +191,7 @@ class StreamingPipeline:
                                 f"persistent player is {player._rate} — "
                                 "audio may sound off-pitch."
                             )
+                        log.info("Streaming server response...")
                         player.start()
                         player_started = True
                         if on_audio_start:
