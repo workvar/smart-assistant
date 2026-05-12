@@ -11,8 +11,8 @@ and continues to go through live TTS.
 
 # Spoken once at startup
 STARTUP = (
-    "Welcome to Maya Devi University."
-    "I am your college's artificial intelligence receptionist."
+    "Welcome to Maya Devi University"
+    "I am your college's AI receptionist."
 )
 
 # Spoken once on shutdown
