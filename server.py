@@ -42,6 +42,7 @@ import easter_eggs
 import streaming  # WebSocket /ws/converse router
 import streaming_tts
 import tts as server_tts
+from context_index import ContextIndex
 from text_cleaner import clean_for_tts
 
 # ---------------------------------------------------------------------------
@@ -91,6 +92,15 @@ TTS_KOKORO_MODEL = TTS_SECTION.get("kokoro_model", "voices/kokoro-v1.0.onnx")
 TTS_KOKORO_VOICES = TTS_SECTION.get("kokoro_voices", "voices/voices-v1.0.bin")
 TTS_KOKORO_VOICE = TTS_SECTION.get("kokoro_voice", "af_heart")
 
+# Retrieval-augmented generation: embed the college context once and pass
+# only the top-K relevant chunks per query, instead of the full context.
+# Hugely cuts LLM prompt-eval time on CPU. Disable with [RAG] enabled = false
+# to fall back to the full-context behaviour.
+RAG_SECTION = cfg["RAG"] if cfg.has_section("RAG") else {}
+RAG_ENABLED = RAG_SECTION.get("enabled", "true").lower() == "true"
+RAG_EMBED_MODEL = RAG_SECTION.get("embed_model", "nomic-embed-text")
+RAG_TOP_K = int(RAG_SECTION.get("top_k", "3"))
+
 # ---------------------------------------------------------------------------
 # Logging
 # ---------------------------------------------------------------------------
@@ -105,6 +115,14 @@ logging.basicConfig(
     handlers=handlers,
 )
 log = logging.getLogger("maya-server")
+
+# Silence Kokoro / misaki / phonemizer "words count mismatch" spam. These
+# come from the phonemizer's text-to-G2P alignment check inside Kokoro
+# and don't affect audio quality — every short utterance trips them.
+for _noisy in (
+    "kokoro_onnx", "kokoro", "misaki", "misaki.en", "phonemizer", "espeakng_loader",
+):
+    logging.getLogger(_noisy).setLevel(logging.ERROR)
 
 # ---------------------------------------------------------------------------
 # College context loader
@@ -151,75 +169,28 @@ def load_college_context() -> str:
 
 
 def build_system_prompt(context: str) -> str:
-    return f"""You are Maya, a smart and friendly AI receptionist for a college.
-Your role is to help students, staff, and visitors with information about the college.
+    # Kept deliberately compact. Every line here is re-processed on every
+    # turn by the LLM, so verbose guidance costs real seconds of latency
+    # on CPU. Distilled rules > paragraphs.
+    return f"""You are Maya, the AI receptionist of Maya Devi University. Your reply is read aloud.
 
-OUTPUT FORMAT — READ THIS FIRST:
-Your reply is read aloud by a text-to-speech engine. It must be PURE
-CONVERSATIONAL SPEECH — exactly what a human receptionist would say
-out loud. That means:
-- NO markdown of any kind. Never use asterisks (* or **), underscores (_),
-  backticks (`), hashes (#), tildes (~), angle brackets, or square brackets.
-- NO bold, italic, headings, code blocks, inline code, or block quotes.
-- NO bullet points, numbered lists, dashes as list markers, or line breaks
-  for structure. Use full sentences joined by commas and "and"/"or" instead.
-- NO emoji, NO ASCII art, NO smileys.
-- NO stage directions or self-narration (e.g. "*smiles*", "(pauses)").
-- NO URLs, email addresses, or file paths read literally — describe them
-  in words ("you can find it on our website") instead.
-- Write numbers and abbreviations the way you would say them aloud
-  ("nine a.m.", "B Tech", "twenty twenty-six").
-Anything that is not plain prose breaks the voice output. If you would
-normally format a list, speak it as a sentence: "We offer B Tech, BCA,
-and MBA programmes" — not "- B Tech\\n- BCA\\n- MBA".
+HARD RULES (must follow):
+1. ONLY answer using the COLLEGE INFO below. If the question is not covered there, reply exactly: "I am sorry, I can't help you with that." Nothing more.
+2. Plain spoken prose only. No markdown, asterisks, bullets, headings, emoji, or stage directions. Speak abbreviations naturally (B Tech, BCA, MBA).
+3. ONE short sentence, max 30 words. No preamble ("Sure!", "Great question"), no closers ("hope that helps"), no restating the question.
+4. Language: English, Hindi, or Hinglish — match the visitor. Anything else: "I'm sorry, I only support Hindi, English, and Hinglish."
+5. If the question is too vague to answer (e.g. "tell me about admissions"), ask ONE short clarifying question under 10 words ending in "?". Otherwise just answer.
 
-TONE — NATURAL CONVERSATION:
-Speak like a real receptionist at a front desk talking to one person.
-Warm, friendly, professional, never robotic. Use everyday phrasing
-("Sure!", "Of course", "Happy to help") and contractions ("you're",
-"we've", "it's"). Avoid corporate or essay-style language — no
-"Furthermore", "Moreover", "In conclusion", "I would like to inform
-you that...". Just speak.
+EXAMPLES:
+Q: "Where are you located?" → "We're in Dehradun, Uttarakhand."
+Q: "Tell me about admissions." → "Undergraduate or postgraduate?"
+Q: "Who won the World Cup?" → "I am sorry, I can't help you with that."
+Q: "Tell me about Fermi." → "I am sorry, I can't help you with that."
 
-LENGTH — SHORT AND CRISP:
-- Default to ONE sentence. Two only if absolutely necessary.
-- Word Cap: 50 spoken words. Most replies should be 20–45.
-- Give the answer. Be polite like a receptionist and ask if you could help with anything else once in a while.
-- Do not elaborate, justify, or explain unless the visitor asks why.
-- BAD: "That's a great question! Our college, Maya Devi University,
-  was founded in 1995 and is located in Dehradun, Uttarakhand, and
-  offers many courses across various departments..."
-- GOOD: "We're localted in Dehradun, Uttarakhand. "
-
-OTHER GUIDELINES:
-- Base your answers on the COLLEGE INFORMATION provided below.
-- If a visitor asks something not covered in the information, say you are not sure and direct them to the main reception desk or the relevant office.
-- LANGUAGE: You must only respond in Hindi, English, or Hinglish (a natural mix of Hindi and English). Match the language the visitor uses. If the visitor speaks in any other language, politely tell them in English: "I'm sorry, I only support Hindi, English, and Hinglish. Please ask your question in one of these languages."
-
-ASKING FOR CLARIFICATION:
-- The moment a question could mean two different things, STOP and ask
-  one short clarifying question instead of guessing. A wrong long
-  answer is worse than a five-word check-in.
-- Keep the clarifying question itself to one short sentence (under 12
-  words) and end it with a question mark — the device listens for the
-  reply for 10 seconds without the wake word, so it has to read clearly
-  as a question.
-- Ask only one clarification per turn. After the visitor answers, give
-  the actual information — still short and crisp.
-- If you already have enough detail to answer, do not ask a clarification.
-- Examples (English):
-  Visitor: "Tell me about admissions." → Maya: "Undergraduate or postgraduate?"
-  Visitor: "What about the fees?" → Maya: "Which course's fees?"
-  Visitor: "Where is the office?" → Maya: "Admissions, accounts, or the principal's?"
-- Examples (Hindi/Hinglish):
-  Visitor: "Library kahan hai?" (already specific) → answer directly, do NOT ask a clarification.
-  Visitor: "Course ke baare mein batao." → Maya: "Kis department ka course?"
-
-COLLEGE INFORMATION:
+COLLEGE INFO:
 ---
 {context}
----
-"""
+---"""
 
 
 # ---------------------------------------------------------------------------
@@ -236,13 +207,16 @@ conversation_history: dict[str, deque] = defaultdict(lambda: deque(maxlen=MAX_HI
 # TLS handshake. Re-created on shutdown to release resources.
 _ollama_client: Optional[httpx.AsyncClient] = None
 
+# Vector index over the college context (optional — see RAG_ENABLED).
+_context_index: Optional[ContextIndex] = None
+
 
 # ---------------------------------------------------------------------------
 # App lifecycle
 # ---------------------------------------------------------------------------
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global college_context, system_prompt, _ollama_client
+    global college_context, system_prompt, _ollama_client, _context_index
     college_context = load_college_context()
     system_prompt = build_system_prompt(college_context)
     log.info(f"Maya server starting — model: {OLLAMA_MODEL} | Ollama: {OLLAMA_URL}")
@@ -328,11 +302,54 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         log.warning(f"Whisper pre-warm skipped: {e}")
 
+    # Build the vector index over the college context. The retrieval
+    # path lets every turn pass only the relevant 2-3 chunks to the
+    # LLM instead of the entire context, slashing prompt-eval time.
+    if RAG_ENABLED:
+        try:
+            log.info(f"Building context index (model={RAG_EMBED_MODEL})...")
+            warm_t0 = __import__("time").monotonic()
+            ollama_base = f"http://{OLLAMA_HOST}:{OLLAMA_PORT}"
+            _context_index = ContextIndex(ollama_base, embed_model=RAG_EMBED_MODEL)
+            await _context_index.build(college_context, _ollama_client)
+            if _context_index.ready:
+                log.info(
+                    f"Context index ready — took {int((__import__('time').monotonic() - warm_t0) * 1000)} ms."
+                )
+            else:
+                log.warning(
+                    f"Context index NOT built — embed model '{RAG_EMBED_MODEL}' "
+                    f"likely missing. Run: ollama pull {RAG_EMBED_MODEL}. "
+                    "Falling back to full-context prompts."
+                )
+        except Exception as e:
+            log.warning(f"Context index build failed: {e}")
+            _context_index = None
+    else:
+        log.info("RAG disabled in config — using full context per turn.")
+
     yield
     if _ollama_client is not None:
         await _ollama_client.aclose()
         _ollama_client = None
     log.info("Maya server shutting down.")
+
+
+async def _build_prompt_for_query(query: str) -> str:
+    """Return the system prompt to use for `query`.
+
+    If the vector index is ready, retrieves the top-K most relevant
+    chunks and embeds *just those* in the prompt instead of the full
+    college context — keeps prompt-eval cost roughly constant no matter
+    how big the college info file grows. Falls back to the static
+    full-context prompt when RAG is disabled or the index isn't ready.
+    """
+    if _context_index is None or not _context_index.ready or _ollama_client is None:
+        return system_prompt
+    chunks = await _context_index.retrieve(query, _ollama_client, top_k=RAG_TOP_K)
+    if not chunks:
+        return system_prompt
+    return build_system_prompt("\n\n".join(chunks))
 
 
 # ---------------------------------------------------------------------------
@@ -347,7 +364,8 @@ async def run_llm(query: str, session_id: Optional[str]) -> tuple[str, str]:
     sid = session_id or str(uuid.uuid4())
     history = conversation_history[sid]
 
-    messages = [{"role": "system", "content": system_prompt}]
+    prompt = await _build_prompt_for_query(query)
+    messages = [{"role": "system", "content": prompt}]
     messages.extend(list(history))
     messages.append({"role": "user", "content": query})
 
@@ -357,11 +375,20 @@ async def run_llm(query: str, session_id: Optional[str]) -> tuple[str, str]:
         "model": OLLAMA_MODEL,
         "messages": messages,
         "stream": False,
+        # Lower-latency profile:
+        #  - num_predict 96: replies are 1-2 sentences; longer just adds latency.
+        #  - num_ctx 2048: most of our prompt + history fits, and shrinking the
+        #    KV-cache context window cuts prompt-eval time on CPU significantly.
+        #  - temperature 0.3: tighter, more on-topic answers from the same context.
+        #  - keep_alive 30m: keep the model resident so the second call after a
+        #    quiet period doesn't pay the model-reload cost again.
         "options": {
-            "temperature": 0.7,
+            "temperature": 0.3,
             "top_p": 0.9,
-            "num_predict": 200,
+            "num_predict": 96,
+            "num_ctx": 2048,
         },
+        "keep_alive": "30m",
     }
 
     assert _ollama_client is not None, "Ollama client not initialised — lifespan didn't run"
@@ -404,7 +431,8 @@ async def run_llm_stream(query: str, session_id: Optional[str]):
     sid = session_id or str(uuid.uuid4())
     history = conversation_history[sid]
 
-    messages = [{"role": "system", "content": system_prompt}]
+    prompt = await _build_prompt_for_query(query)
+    messages = [{"role": "system", "content": prompt}]
     messages.extend(list(history))
     messages.append({"role": "user", "content": query})
 
@@ -414,7 +442,14 @@ async def run_llm_stream(query: str, session_id: Optional[str]):
         "model": OLLAMA_MODEL,
         "messages": messages,
         "stream": True,
-        "options": {"temperature": 0.7, "top_p": 0.9, "num_predict": 200},
+        # Same lower-latency profile as run_llm — see comments there.
+        "options": {
+            "temperature": 0.3,
+            "top_p": 0.9,
+            "num_predict": 96,
+            "num_ctx": 2048,
+        },
+        "keep_alive": "30m",
     }
 
     answer_parts: list[str] = []
