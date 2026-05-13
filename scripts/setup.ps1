@@ -163,12 +163,30 @@ if (-not $SkipOllama) {
         }
     }
 
+    # Read the RAG embed model from config.ini too — falls back to
+    # `nomic-embed-text` which the context_index.py default expects.
+    $EmbedModel = 'nomic-embed-text'
+    if (Test-Path config.ini) {
+        try {
+            $EmbedModel = (python -c "import configparser;c=configparser.ConfigParser();c.read('config.ini');print(c.get('RAG','embed_model',fallback='nomic-embed-text').strip())").Trim()
+            if (-not $EmbedModel) { $EmbedModel = 'nomic-embed-text' }
+        } catch {
+            $EmbedModel = 'nomic-embed-text'
+        }
+    }
+
     if (Get-Command ollama -ErrorAction SilentlyContinue) {
-        Write-Host "Pulling Ollama model: $Model"
+        Write-Host "Pulling Ollama chat model: $Model"
         ollama pull $Model
+        # Embedding model for the RAG vector index over the college context.
+        # Small (~274 MB) and only used to score chunk relevance per query.
+        Write-Host "Pulling Ollama embed model: $EmbedModel"
+        ollama pull $EmbedModel
     } else {
-        Write-Warning "ollama CLI not installed - skipping model pull."
-        Write-Host  "  Install from https://ollama.com then run: ollama pull $Model"
+        Write-Warning "ollama CLI not installed - skipping model pulls."
+        Write-Host  "  Install from https://ollama.com then run:"
+        Write-Host  "    ollama pull $Model"
+        Write-Host  "    ollama pull $EmbedModel"
     }
 
     try {

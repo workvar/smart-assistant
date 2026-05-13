@@ -170,12 +170,30 @@ if [ "$SKIP_OLLAMA" = 0 ]; then
         MODEL="${parsed:-$DEFAULT_MODEL}"
     fi
 
+    # RAG embedding model — defaults to nomic-embed-text, override via [RAG]
+    # embed_model in config.ini.
+    DEFAULT_EMBED="nomic-embed-text"
+    EMBED_MODEL="$DEFAULT_EMBED"
+    if [ -f config.ini ]; then
+        parsed=$(awk -F= '
+            /^\[RAG\]/ {in_section=1; next}
+            /^\[/      {in_section=0}
+            in_section && $1 ~ /^[[:space:]]*embed_model[[:space:]]*$/ {
+                gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2); print $2; exit
+            }' config.ini)
+        EMBED_MODEL="${parsed:-$DEFAULT_EMBED}"
+    fi
+
     if command -v ollama >/dev/null 2>&1; then
-        echo "Pulling Ollama model: $MODEL"
+        echo "Pulling Ollama chat model: $MODEL"
         ollama pull "$MODEL"
+        echo "Pulling Ollama embed model: $EMBED_MODEL"
+        ollama pull "$EMBED_MODEL"
     else
-        echo "WARNING: ollama CLI not installed — skipping model pull."
-        echo "         Install from https://ollama.com then run: ollama pull $MODEL"
+        echo "WARNING: ollama CLI not installed — skipping model pulls."
+        echo "         Install from https://ollama.com then run:"
+        echo "           ollama pull $MODEL"
+        echo "           ollama pull $EMBED_MODEL"
     fi
 
     if curl -s --max-time 3 http://localhost:11434/api/tags > /dev/null 2>&1; then
