@@ -39,6 +39,8 @@ import asr
 import easter_eggs
 import streaming_tts
 from text_cleaner import clean_for_tts
+from text_corrector import correct as correct_transcript
+from timing import TurnTimer
 
 log = logging.getLogger("maya-server")
 
@@ -109,16 +111,29 @@ async def converse(ws: WebSocket):
                     await ws.send_json({"type": "unclear"})
                     continue
 
+                # Begin per-turn latency instrumentation. Each phase marks
+                # its completion; one compact log line is emitted at the
+                # end so we can see where time actually goes.
+                timer = TurnTimer()
+
                 wav_bytes = _pcm_to_wav_bytes(bytes(pcm_buf), rate=16000)
                 pcm_buf.clear()
 
                 transcript, lang = asr.transcribe_bytes(wav_bytes)
+                timer.mark("asr")
                 if transcript is None:
                     await ws.send_json({"type": "unsupported_language", "language": lang})
                     continue
                 if not transcript.strip():
                     await ws.send_json({"type": "unclear", "language": lang})
                     continue
+
+                # Post-process Whisper output for known domain misrecognitions
+                # ("Help me out the sports" → "Tell me about the sports", etc.).
+                original = transcript
+                transcript = correct_transcript(transcript)
+                if transcript != original:
+                    log.info(f"[corrector] {original!r} → {transcript!r}")
 
                 await ws.send_json(
                     {"type": "transcript", "text": transcript, "language": lang}
@@ -146,6 +161,7 @@ async def converse(ws: WebSocket):
 
                 full_response = ""
                 sentence: list[str] = []
+                tts_first_emitted = False
 
                 async def flush(force: bool = False):
                     """Synthesise the buffered sentence and stream PCM out.
@@ -169,12 +185,20 @@ async def converse(ws: WebSocket):
                     spoken = clean_for_tts(text_chunk)
                     if not spoken:
                         return
+                    nonlocal tts_first_emitted
                     async for pcm in streaming_tts.synthesize_stream_async(
                         spoken
                     ):
+                        if not tts_first_emitted:
+                            timer.mark("tts_first")
+                            tts_first_emitted = True
                         await ws.send_bytes(pcm)
 
+                llm_ttft_marked = False
                 async for token in run_llm_stream(transcript, session_id):
+                    if not llm_ttft_marked:
+                        timer.mark("llm_ttft")
+                        llm_ttft_marked = True
                     full_response += token
                     sentence.append(token)
                     # Mirror the LLM stream to the Pi for live console
@@ -187,11 +211,13 @@ async def converse(ws: WebSocket):
                     if _SENTENCE_END.search(token):
                         await flush(force=False)
 
+                timer.mark("llm_total")
                 await flush(force=True)
                 # Send the cleaned text back too — the Pi logs/displays this.
                 await ws.send_json(
                     {"type": "audio_end", "response": clean_for_tts(full_response)}
                 )
+                timer.emit()
 
             elif kind == "stop":
                 log.info("[ws] client requested stop")

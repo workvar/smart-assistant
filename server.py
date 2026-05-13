@@ -119,6 +119,19 @@ FALLBACK_CONTEXT = (
     "If you do not know something specific, politely direct them to the main office."
 )
 
+def _make_silence_wav(seconds: float = 1.0, rate: int = 16000) -> bytes:
+    """Build a tiny mono int16 silent WAV — used to warm Whisper."""
+    import io
+    import wave
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(rate)
+        wf.writeframes(b"\x00\x00" * int(rate * seconds))
+    return buf.getvalue()
+
+
 def load_college_context() -> str:
     file_path = Path(COLLEGE_INFO_FILE)
     if not file_path.exists():
@@ -252,6 +265,69 @@ async def lifespan(app: FastAPI):
     # One pooled client for the lifetime of the server. 90 s default
     # matches the per-request timeout we used previously.
     _ollama_client = httpx.AsyncClient(timeout=90.0)
+
+    # Pre-warm Ollama: the first request after a cold boot loads gemma3:4b
+    # into RAM, which on CPU takes 5-15 s and was being paid by the *user's*
+    # first utterance. A dummy 1-token completion now eats that cost up
+    # front so the first real turn is fast.
+    try:
+        log.info("Pre-warming Ollama model — first request loads weights...")
+        warm_t0 = __import__("time").monotonic()
+        await _ollama_client.post(
+            OLLAMA_URL,
+            json={
+                "model": OLLAMA_MODEL,
+                "messages": [{"role": "user", "content": "hi"}],
+                "stream": False,
+                "options": {"num_predict": 1, "temperature": 0.0},
+            },
+            timeout=60.0,
+        )
+        log.info(
+            f"Ollama warm — took {int((__import__('time').monotonic() - warm_t0) * 1000)} ms."
+        )
+    except Exception as e:
+        log.warning(f"Ollama pre-warm failed (will warm on first user turn): {e}")
+
+    # Pre-warm Kokoro TTS — first synth pays ~300-800 ms model setup cost.
+    try:
+        log.info("Pre-warming Kokoro TTS...")
+        warm_t0 = __import__("time").monotonic()
+        _ = server_tts.synthesize("ready")
+        log.info(
+            f"Kokoro warm — took {int((__import__('time').monotonic() - warm_t0) * 1000)} ms."
+        )
+    except Exception as e:
+        log.warning(f"Kokoro pre-warm skipped: {e}")
+
+    # Pre-warm the streaming TTS path too — its first sentence pays a
+    # separate JIT cost on top of Kokoro init, and the user's first
+    # utterance shouldn't be the one to pay it.
+    try:
+        log.info("Pre-warming streaming TTS...")
+        warm_t0 = __import__("time").monotonic()
+        async for _ in streaming_tts.synthesize_stream_async("ready."):
+            pass
+        log.info(
+            f"Streaming TTS warm — took {int((__import__('time').monotonic() - warm_t0) * 1000)} ms."
+        )
+    except Exception as e:
+        log.warning(f"Streaming TTS pre-warm skipped: {e}")
+
+    # Pre-warm Whisper — first transcribe pays a ctranslate2 JIT cost
+    # measured in seconds on Pi-class hardware, but only ~200-500 ms on
+    # a desktop CPU. Synthesises 1 s of silence as the warmup payload.
+    try:
+        log.info("Pre-warming Whisper STT...")
+        warm_t0 = __import__("time").monotonic()
+        silence_wav = _make_silence_wav(seconds=1.0)
+        asr.transcribe_bytes(silence_wav)
+        log.info(
+            f"Whisper warm — took {int((__import__('time').monotonic() - warm_t0) * 1000)} ms."
+        )
+    except Exception as e:
+        log.warning(f"Whisper pre-warm skipped: {e}")
+
     yield
     if _ollama_client is not None:
         await _ollama_client.aclose()
