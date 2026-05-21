@@ -53,6 +53,9 @@ class StreamingReply(TypedDict):
     # circuited its own LLM/TTS pipeline. The caller runs the local
     # handler the same way it would for a client-side abort.
     easter_egg: str
+    # Set when the server matched a quick-reply pattern (greetings /
+    # small talk). The caller plays the cached WAV locally.
+    quick_reply: str
 
 
 class StreamingUnavailable(Exception):
@@ -144,6 +147,7 @@ class StreamingPipeline:
             "unclear": False,
             "aborted": False,
             "easter_egg": "",
+            "quick_reply": "",
         }
 
         # Set once the first PCM frame arrives so `on_audio_start` (which
@@ -236,6 +240,17 @@ class StreamingPipeline:
                         # skipped the LLM/TTS — record the kind so the
                         # caller can dispatch.
                         result["easter_egg"] = msg.get("kind", "")
+                        if not result["transcript"]:
+                            result["transcript"] = msg.get("text", "")
+                        break
+                    elif t == "quick_reply":
+                        # Server matched a greeting / small-talk
+                        # pattern and skipped the LLM/TTS. The caller
+                        # plays the Pi's cached WAV; we also carry the
+                        # server-rendered text as a cache-miss fallback.
+                        result["quick_reply"] = msg.get("key", "")
+                        if msg.get("response") and not result["response"]:
+                            result["response"] = msg.get("response", "")
                         if not result["transcript"]:
                             result["transcript"] = msg.get("text", "")
                         break

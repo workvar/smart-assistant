@@ -29,6 +29,9 @@ class AudioReply(TypedDict):
     # Server-side easter-egg short-circuit. When set ('party', 'birthday',
     # 'dj') the server skipped LLM + TTS; the Pi runs the local handler.
     easter_egg: str
+    # Server-side quick-reply short-circuit (greetings / small talk).
+    # When set, server skipped the LLM; Pi plays its cached WAV.
+    quick_reply: str
 
 
 class RemotePipelineUnavailable(Exception):
@@ -74,7 +77,7 @@ class RemotePipeline:
             return AudioReply(
                 transcript="", response="", session_id=session_id,
                 language="", audio_bytes=b"", unsupported_language=True,
-                easter_egg="",
+                easter_egg="", quick_reply="",
             )
         r.raise_for_status()
 
@@ -88,4 +91,5 @@ class RemotePipeline:
             audio_bytes=base64.b64decode(b64) if b64 else b"",
             unsupported_language=False,
             easter_egg=body.get("easter_egg", ""),
+            quick_reply=body.get("quick_reply", ""),
         )

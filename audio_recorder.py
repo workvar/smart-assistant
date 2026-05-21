@@ -131,7 +131,9 @@ class AudioRecorder:
     # ------------------------------------------------------------------ #
     # main capture loop
     # ------------------------------------------------------------------ #
-    def record_until_silence(self, stream: pyaudio.Stream) -> bytes:
+    def record_until_silence(
+        self, stream: pyaudio.Stream, preroll: list[bytes] | None = None
+    ) -> bytes:
         chunks_per_sec = self.sample_rate / self.chunk_size
 
         # window-based silence detection — robust to single-chunk noise blips
@@ -157,6 +159,24 @@ class AudioRecorder:
 
         # New recording → fresh streaming HPF state.
         self._noise.reset_stream()
+
+        # Replay the wake-word pre-roll first so the start of the user's
+        # query (spoken right after the wake word) isn't lost. These are
+        # raw chunks captured during wake listening; run them through the
+        # same per-chunk cleaner so VAD sees consistent audio.
+        if preroll:
+            for raw in preroll:
+                data = self._noise.reduce_chunk(raw)
+                is_sp = self._is_speech(data)
+                frames.append(data)
+                speech_flags.append(is_sp)
+                recent.append(is_sp)
+                if is_sp:
+                    speech_chunks += 1
+                    consecutive_silent = 0
+                else:
+                    consecutive_silent += 1
+            log.info(f"Recording (pre-roll: {len(preroll)} chunk(s) prepended)...")
 
         log.info(
             f"Recording... (stops after ~{self.silence_duration:.1f}s of silence "
@@ -217,12 +237,18 @@ class AudioRecorder:
     # ------------------------------------------------------------------ #
     # streaming capture — yields chunks live while detecting end-of-speech
     # ------------------------------------------------------------------ #
-    def stream_until_silence(self, stream: pyaudio.Stream):
+    def stream_until_silence(
+        self, stream: pyaudio.Stream, preroll: list[bytes] | None = None
+    ):
         """Generator: yield int16 PCM chunks (HPF-cleaned) as captured.
 
         Stops when end-of-speech is detected (same VAD heuristic as
         `record_until_silence`) so the WebSocket layer can mirror this
         directly into the network without buffering the full clip.
+
+        `preroll` is an optional list of raw chunks captured just before
+        the wake word fired; they are cleaned and yielded first so the
+        start of the user's query isn't dropped in the wake→record gap.
         """
         chunks_per_sec = self.sample_rate / self.chunk_size
         window_chunks = max(2, int(self._SILENCE_WINDOW_SECONDS * chunks_per_sec))
@@ -243,6 +269,21 @@ class AudioRecorder:
 
         # Reset HPF state at the start of each utterance.
         self._noise.reset_stream()
+
+        # Replay the wake-word pre-roll first (see record_until_silence).
+        if preroll:
+            for raw in preroll:
+                data = self._noise.reduce_chunk(raw)
+                is_sp = self._is_speech(data)
+                recent.append(is_sp)
+                if is_sp:
+                    speech_chunks += 1
+                    consecutive_silent = 0
+                else:
+                    consecutive_silent += 1
+                yield data
+                n += 1
+            log.info(f"[stream] pre-roll: {len(preroll)} chunk(s) prepended")
 
         log.info(
             f"Streaming mic... (stops after ~{self.silence_duration:.1f}s of "

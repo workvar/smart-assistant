@@ -29,6 +29,7 @@ import numpy as np
 import pyaudio
 
 import phrases
+import quick_replies
 import tts as tts_engine  # local module: Piper if available, pyttsx3 fallback
 import audio_output
 import easter_eggs
@@ -389,6 +390,12 @@ def main():
     max_silence_after_speech = float(
         cfg["BEHAVIOR"].get("max_silence_after_speech", "2.5")
     )
+    # Seconds of audio kept buffered during wake-word listening and
+    # prepended to the recording so the start of a query spoken right
+    # after the wake word isn't lost. 0 disables. See config.ini.
+    wake_preroll_seconds = float(
+        cfg["BEHAVIOR"].get("wake_preroll_seconds", "0.3")
+    )
 
     # Optional [LED] section — falls back to safe defaults if absent.
     led_section       = cfg["LED"] if cfg.has_section("LED") else {}
@@ -556,6 +563,19 @@ def main():
     # per idle period (each loop iteration would spam it every chunk).
     _wake_log_printed = False
 
+    # Rolling buffer of the most recent raw mic chunks during wake-word
+    # listening. On a wake hit we prepend these to the recording so a
+    # query run straight into the wake word ("Hey Maya what time is it")
+    # isn't clipped. maxlen sized from wake_preroll_seconds.
+    from collections import deque as _deque
+    preroll_len = max(0, int(round(wake_preroll_seconds * sample_rate / chunk_size)))
+    preroll_buffer: _deque = _deque(maxlen=preroll_len) if preroll_len else None
+    if preroll_len:
+        log.info(
+            f"Wake pre-roll enabled: {preroll_len} chunk(s) "
+            f"(~{wake_preroll_seconds:.2f}s) prepended to each query."
+        )
+
     # Listening window after a Maya-asked question. If the user starts
     # speaking inside this many seconds, we record their reply without
     # needing the wake word. Otherwise we play a timeout phrase and
@@ -645,6 +665,26 @@ def main():
 
         log.info(f"DJ song request: {song!r}")
         return handle_music_command(song)
+
+    def handle_quick_reply(query_text: str) -> bool:
+        """Speak a pre-cached canned reply for greetings / small talk.
+
+        Returns True if `query_text` matched a quick-reply pattern (the
+        caller should `continue` the main loop), False otherwise. Pulls
+        the response out of phrases.QUICK_REPLIES so playback hits the
+        on-disk WAV cache and skips the LLM/TTS round-trip entirely.
+        """
+        key = quick_replies.match(query_text)
+        if not key:
+            return False
+        reply = phrases.QUICK_REPLIES.get(key)
+        if not reply:
+            return False
+        log.info(f"Quick reply matched: '{key}' -> '{reply}'")
+        thinking.stop()
+        led.clear_active()
+        speaker.say(reply)
+        return True
 
     def handle_easter_egg(query_text: str) -> bool:
         """Run any easter-egg / command match for this transcript.
@@ -743,6 +783,13 @@ def main():
                     continue
                 audio_array = np.frombuffer(raw_chunk, dtype=np.int16)
 
+                # Keep the rolling pre-roll buffer current. We store the
+                # raw bytes so the recorder can clean them identically to
+                # live chunks. Append BEFORE wake detection so the buffer
+                # includes the chunk that fired the wake word.
+                if preroll_buffer is not None:
+                    preroll_buffer.append(raw_chunk)
+
                 if debug_audio:
                     chunk_count += 1
                     if chunk_count % 25 == 0:  # ~every 2s
@@ -757,6 +804,16 @@ def main():
                 _wake_log_printed = False  # re-arm idle "listening" log
                 wake_cue.play_async()
                 led.set_listening()
+
+                # Snapshot the pre-roll captured during wake listening and
+                # clear it so it isn't replayed on a later turn. Empty on
+                # the interrupt path (trigger_now), where no chunks were
+                # buffered this iteration.
+                if preroll_buffer is not None:
+                    preroll_chunks = list(preroll_buffer)
+                    preroll_buffer.clear()
+                else:
+                    preroll_chunks = None
 
                 # Dedicated DJ wake word? Skip transcription entirely
                 # and jump straight into the music flow.
@@ -782,13 +839,15 @@ def main():
                             led.set_thinking()
                             log.info(f"[stream] Transcription: '{text}'")
                             # If the transcript triggers a local easter
-                            # egg or command, signal the WS layer to
-                            # abort so the server doesn't keep
-                            # generating an LLM reply we'll throw away.
+                            # egg, quick reply, or command, signal the
+                            # WS layer to abort so the server doesn't
+                            # keep generating an LLM reply we'll throw
+                            # away.
                             if (
                                 easter_eggs.is_party(text)
                                 or easter_eggs.is_birthday(text)
                                 or easter_eggs.is_dj_request(text)
+                                or quick_replies.match(text) is not None
                             ):
                                 early_intercept["text"] = text
                                 return False
@@ -824,18 +883,24 @@ def main():
                             thinking.stop()
 
                         reply = streamer.converse(
-                            mic_chunks=recorder.stream_until_silence(stream),
+                            mic_chunks=recorder.stream_until_silence(
+                                stream, preroll=preroll_chunks
+                            ),
                             on_transcript=_on_transcript,
                             on_end_of_speech=_on_end_of_speech,
                             on_audio_start=_on_audio_start,
                         )
 
                         # Caller-side abort: transcript matched a local
-                        # easter egg / command. Run it now that the WS
-                        # is closed and the server is no longer speaking.
+                        # easter egg, quick reply, or command. Run the
+                        # appropriate local handler now that the WS is
+                        # closed and the server is no longer speaking.
                         if reply.get("aborted"):
                             thinking.stop()
-                            handle_easter_egg(early_intercept["text"])
+                            aborted_text = early_intercept["text"]
+                            if handle_quick_reply(aborted_text):
+                                continue
+                            handle_easter_egg(aborted_text)
                             continue
 
                         # Server-side short-circuit: server detected the
@@ -843,6 +908,20 @@ def main():
                         if reply.get("easter_egg"):
                             thinking.stop()
                             handle_easter_egg(reply["transcript"])
+                            continue
+
+                        # Server-side short-circuit for quick replies
+                        # (greetings / small talk). The Pi has the
+                        # response WAV cached locally, so speak from
+                        # cache rather than the server-rendered audio.
+                        if reply.get("quick_reply"):
+                            thinking.stop()
+                            if not handle_quick_reply(reply["transcript"]):
+                                # Cache miss — speak the server's text.
+                                fallback_text = reply.get("response") or ""
+                                if fallback_text:
+                                    led.clear_active()
+                                    speaker.say(fallback_text)
                             continue
 
                         if reply["unsupported_language"]:
@@ -858,9 +937,12 @@ def main():
 
                         query_text = reply["transcript"]
 
-                        # Easter eggs still apply to the streamed transcript.
-                        # (Normally caught by _on_transcript above; this is a
-                        #  safety net for races where audio_end arrived first.)
+                        # Easter eggs and quick replies still apply to
+                        # the streamed transcript. (Normally caught by
+                        # _on_transcript above; this is a safety net
+                        # for races where audio_end arrived first.)
+                        if handle_quick_reply(query_text):
+                            continue
                         if handle_easter_egg(query_text):
                             continue
 
@@ -881,7 +963,9 @@ def main():
                         health.check_now()
                         # fall through to batch path below
 
-                audio_data = recorder.record_until_silence(stream)
+                audio_data = recorder.record_until_silence(
+                    stream, preroll=preroll_chunks
+                )
 
                 # IMMEDIATE feedback: switch LED to "thinking", speak a
                 # short Checking… phrase, and start the looping thinking
@@ -926,10 +1010,13 @@ def main():
                             # The enclosing try/finally cleans up
                             # tmp_path even though we continue here.
                             server_easter_egg = reply.get("easter_egg") or ""
+                            server_quick_reply = reply.get("quick_reply") or ""
                         else:
                             server_easter_egg = ""
+                            server_quick_reply = ""
                     else:
                         server_easter_egg = ""
+                        server_quick_reply = ""
 
                     if not used_remote:
                         # Local fallback path. transcribe() returns None
@@ -963,6 +1050,25 @@ def main():
                     log.info(f"[remote] easter egg flagged by server: {server_easter_egg!r}")
                     thinking.stop()
                     handle_easter_egg(query_text)
+                    continue
+
+                # Server short-circuited the LLM with a quick reply.
+                # Pi plays its cached WAV from the local handler.
+                if server_quick_reply:
+                    log.info(f"[remote] quick reply flagged by server: {server_quick_reply!r}")
+                    if handle_quick_reply(query_text):
+                        continue
+                    # Cache miss — speak the server-provided text directly.
+                    if response_text:
+                        thinking.stop()
+                        led.clear_active()
+                        speaker.say(response_text)
+                        continue
+
+                # Quick replies (greetings / small talk) short-circuit
+                # the LLM round-trip. Cached WAV plays directly from
+                # the Pi.
+                if handle_quick_reply(query_text):
                     continue
 
                 # Easter eggs / commands run on the transcript regardless

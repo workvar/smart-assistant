@@ -50,6 +50,31 @@ TTS_TEST = (
     "Text to speech is working correctly."
 )
 
+# Canned replies for common greetings and general questions.
+# These bypass the LLM entirely; quick_replies.match() returns the dict
+# key, and the cached WAV (pre-rendered by prerender_voices.py) plays
+# directly. Keys must stay in sync with quick_replies._PATTERNS.
+QUICK_REPLIES = {
+    "hello": "Hello! How can I help you today?",
+    "good_morning": "Good morning! Welcome to Maya Devi University.",
+    "good_afternoon": "Good afternoon! How can I help you?",
+    "good_evening": "Good evening! How can I assist you?",
+    "how_are_you": (
+        "I'm doing great, thank you for asking. "
+        "How can I help you today?"
+    ),
+    "who_are_you": (
+        "I'm Maya, the AI receptionist for Maya Devi University."
+    ),
+    "what_can_you_do": (
+        "I can help you with information about Maya Devi University. "
+        "Courses, admissions, fees, contact details, and more."
+    ),
+    "thanks": "You're welcome! Anything else I can help with?",
+    "bye": "Goodbye! Have a wonderful day.",
+    "are_you_there": "Yes, I'm here. How can I help?",
+}
+
 
 def all_phrases() -> list[str]:
     """Every fixed phrase, deduped, for pre-rendering at startup."""
@@ -58,4 +83,5 @@ def all_phrases() -> list[str]:
         FOLLOWUP_TIMEOUT,
         DJ_GREETING, DJ_UNCLEAR, DJ_UNAVAILABLE,
         *CHECKING,
+        *QUICK_REPLIES.values(),
     ]
