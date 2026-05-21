@@ -37,6 +37,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 import asr
 import easter_eggs
+import quick_replies
 import streaming_tts
 from text_cleaner import clean_for_tts
 from text_corrector import correct as correct_transcript
@@ -151,6 +152,24 @@ async def converse(ws: WebSocket):
                     )
                     await ws.send_json(
                         {"type": "easter_egg", "kind": egg, "text": transcript}
+                    )
+                    continue
+
+                # Quick-reply short-circuit (greetings / small talk).
+                # Pi has the response WAV cached; we just tell it
+                # which key fired and skip the LLM/TTS stream.
+                qr_key = quick_replies.match(transcript)
+                if qr_key:
+                    log.info(
+                        f"[ws] quick reply matched ({qr_key!r}) — skipping LLM/TTS."
+                    )
+                    await ws.send_json(
+                        {
+                            "type": "quick_reply",
+                            "key": qr_key,
+                            "text": transcript,
+                            "response": quick_replies.RESPONSES.get(qr_key, ""),
+                        }
                     )
                     continue
 

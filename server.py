@@ -39,6 +39,7 @@ from pydantic import BaseModel
 
 import asr
 import easter_eggs
+import quick_replies
 import streaming  # WebSocket /ws/converse router
 import streaming_tts
 import tts as server_tts
@@ -549,6 +550,10 @@ class AudioQueryResponse(BaseModel):
     # TTS in that case; the Pi runs its own handler. Empty for normal
     # queries.
     easter_egg: str = ""
+    # Set to a quick-reply key (e.g. "hello", "how_are_you") when the
+    # transcript matched a canned greeting. The Pi plays its own cached
+    # WAV; `response` carries the text in case the cache missed.
+    quick_reply: str = ""
 
 
 @app.post("/ask_audio", response_model=AudioQueryResponse)
@@ -591,6 +596,23 @@ async def handle_audio_query(
             language=lang,
             audio_b64="",
             easter_egg=egg,
+        )
+
+    # Quick-reply short-circuit: greetings and small-talk have canned
+    # responses on the Pi. We skip the LLM and TTS round-trip; the Pi
+    # plays the cached WAV. Send the response text too so a Pi without
+    # a cache hit can fall back to local TTS.
+    qr_key = quick_replies.match(transcript)
+    if qr_key:
+        canned = quick_replies.RESPONSES.get(qr_key, "")
+        log.info(f"quick reply matched ({qr_key!r}) — skipping LLM/TTS.")
+        return AudioQueryResponse(
+            transcript=transcript,
+            response=canned,
+            session_id=session_id or str(uuid.uuid4()),
+            language=lang,
+            audio_b64="",
+            quick_reply=qr_key,
         )
 
     answer, sid = await run_llm(transcript, session_id)
