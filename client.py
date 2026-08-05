@@ -46,6 +46,8 @@ from server_client import MayaServerClient
 from server_health import ServerHealthMonitor
 from streaming_pipeline import StreamingPipeline, StreamingUnavailable
 from thinking_sound import ThinkingSound
+from wait_cue import WaitCue
+from wake_word import WakeWordDetector
 
 # ---------------------------------------------------------------------------
 # Platform detection
@@ -204,47 +206,6 @@ class Transcriber:
 
 
 # ---------------------------------------------------------------------------
-# Wake word detector
-# ---------------------------------------------------------------------------
-class WakeWordDetector:
-    """Multi-model wake-word detector.
-
-    `process()` returns the *name* of the model that fired (truthy) or
-    None (falsy) — so `if wake_detect.process(chunk):` still reads
-    naturally, while callers that need to route on which wake word
-    fired can capture the return value.
-    """
-
-    def __init__(self, models, threshold: float, inference_framework: str):
-        if isinstance(models, str):
-            models = [models]
-        log.info(
-            f"Loading wake word model(s) {models} (framework: {inference_framework})..."
-        )
-        from openwakeword.model import Model as WakeWordModel
-        self.model = WakeWordModel(
-            wakeword_models=list(models),
-            inference_framework=inference_framework,
-        )
-        self.threshold = threshold
-        log.info(f"Wake word model(s) ready: {list(self.model.models.keys())}")
-
-    def process(self, audio_chunk: np.ndarray, debug: bool = False):
-        """Return the model name that fired, or None."""
-        predictions = self.model.predict(audio_chunk)
-        for name, confidence in predictions.items():
-            if debug and confidence > 0.05:
-                log.info(f"[debug] wake score '{name}': {confidence:.3f}")
-            if confidence >= self.threshold:
-                log.info(
-                    f"Wake word detected! model='{name}' confidence={confidence:.3f}"
-                )
-                self.model.reset()
-                return name
-        return None
-
-
-# ---------------------------------------------------------------------------
 # Audio device helpers
 # ---------------------------------------------------------------------------
 def list_audio_devices():
@@ -374,6 +335,16 @@ def main():
     ]
     wake_word_thresh  = float(cfg["WAKE_WORD"]["threshold"])
     infer_fw_raw      = cfg["WAKE_WORD"].get("inference_framework", "auto")
+    # False-positive guards — see wake_word.py. Together these let the
+    # threshold sit low (catching real activations) without the stray
+    # single-frame spikes that a low threshold otherwise lets through.
+    wake_trigger_frames = int(cfg["WAKE_WORD"].get("trigger_frames", "2"))
+    wake_trigger_window = int(cfg["WAKE_WORD"].get("trigger_window", "6"))
+    wake_refractory     = float(cfg["WAKE_WORD"].get("refractory_seconds", "1.5"))
+    wake_vad_threshold  = float(cfg["WAKE_WORD"].get("vad_threshold", "0.0"))
+    wake_noise_suppress = (
+        cfg["WAKE_WORD"].get("noise_suppression", "false").strip().lower() == "true"
+    )
     # Filename stem of the wake-word model that should jump straight to
     # DJ mode when it fires (e.g. "hello_john"). Empty = no DJ wake word.
     dj_wake_word = cfg["WAKE_WORD"].get("dj_model", "").strip()
@@ -505,6 +476,11 @@ def main():
         models=wake_word_models,
         threshold=wake_word_thresh,
         inference_framework=inference_framework,
+        trigger_frames=wake_trigger_frames,
+        trigger_window=wake_trigger_window,
+        refractory_seconds=wake_refractory,
+        vad_threshold=wake_vad_threshold,
+        noise_suppression=wake_noise_suppress,
     )
     if dj_wake_word:
         log.info(f"DJ wake word configured: model name '{dj_wake_word}'")
@@ -547,6 +523,18 @@ def main():
     # Open audio stream (pa was pre-initialised earlier for auto-detection).
     stream = open_audio_stream(pa, sample_rate, channels, chunk_size, device_index)
     wake_cue = WakeCue(pa, output_device_index=output_dev_index)
+
+    # Deferred wait cues: acknowledgement phrase and ambient bed are armed
+    # on end-of-speech but only fire if the server is actually slow. See
+    # wait_cue.py — this is what stops fast turns paying for a cue they
+    # never needed.
+    waiting = WaitCue(
+        speaker=speaker,
+        thinking=thinking,
+        ack_phrase_fn=lambda: phrases.CHECKING[
+            int(time.time()) % len(phrases.CHECKING)
+        ],
+    )
 
     log.info("=" * 50)
     log.info("Maya is ready. Listening for wake word...")
@@ -630,7 +618,7 @@ def main():
         server's chat endpoint.
         """
         log.info("DJ mode activated.")
-        thinking.stop()
+        waiting.end()
         if not music.is_available():
             speaker.say(phrases.DJ_UNAVAILABLE)
             return False
@@ -681,7 +669,7 @@ def main():
         if not reply:
             return False
         log.info(f"Quick reply matched: '{key}' -> '{reply}'")
-        thinking.stop()
+        waiting.end()
         led.clear_active()
         speaker.say(reply)
         return True
@@ -698,7 +686,7 @@ def main():
         """
         if easter_eggs.is_party(query_text):
             log.info("Easter egg: PARTY")
-            thinking.stop()
+            waiting.end()
             led.set_party()
             media.play("party")
             media.wait()
@@ -706,7 +694,7 @@ def main():
             return True
         if easter_eggs.is_birthday(query_text):
             log.info("Easter egg: BIRTHDAY")
-            thinking.stop()
+            waiting.end()
             led.set_birthday()
             media.play("birthday")
             media.wait()
@@ -729,7 +717,7 @@ def main():
         word again.
         """
         log.info(f"[music] command: {song_query}")
-        thinking.stop()
+        waiting.end()
         led.set_party()
         speaker.say(f"Now playing {song_query}")
         if not music.play(song_query):
@@ -759,7 +747,7 @@ def main():
             # can't block the next wake-word activation. Each of these
             # is idempotent and a no-op when nothing is active.
             try:
-                thinking.stop()
+                waiting.end()   # also stops the ambient bed
                 music.stop()
                 tts_engine.stop_playback()
             except Exception as e:
@@ -854,33 +842,24 @@ def main():
                             return True
 
                         def _on_end_of_speech():
-                            # Recording is done; LLM/TTS round-trip
-                            # is in progress.
+                            # Recording is done; LLM/TTS round-trip is in
+                            # progress. Arm the wait cues and return
+                            # immediately — this runs ON the WebSocket
+                            # receive loop, so anything blocking here is
+                            # added directly to the user's perceived
+                            # latency. The acknowledgement phrase used to
+                            # be spoken synchronously right here, costing
+                            # ~1 s on every turn including the fast ones.
+                            # WaitCue now defers it and only speaks if the
+                            # server is still quiet after ~450 ms.
                             led.set_thinking()
-                            # Speak a short "Checking..." phrase BEFORE
-                            # the thinking tone so the user gets a real
-                            # word, not just a tone. This is the same
-                            # behaviour as the batch /ask_audio path —
-                            # previously only the batch path played it,
-                            # so the default (streaming) path felt
-                            # silent right after the user stopped talking.
-                            # Cached WAV → ~10ms to start, ~1s playback.
-                            # Blocks the WS recv loop for ~1s, which is
-                            # fine: server packets queue in the TCP
-                            # buffer and play immediately after, with
-                            # no overlap against the CHECKING phrase.
-                            speaker.say(
-                                phrases.CHECKING[
-                                    int(time.time()) % len(phrases.CHECKING)
-                                ]
-                            )
-                            thinking.start()
+                            waiting.begin()
 
                         def _on_audio_start():
                             # First audio packet from the server has
-                            # arrived — kill the wait tone immediately
-                            # so playback isn't muddied.
-                            thinking.stop()
+                            # arrived — cancel any pending or in-flight
+                            # wait cue so playback isn't muddied.
+                            waiting.end()
 
                         reply = streamer.converse(
                             mic_chunks=recorder.stream_until_silence(
@@ -896,7 +875,7 @@ def main():
                         # appropriate local handler now that the WS is
                         # closed and the server is no longer speaking.
                         if reply.get("aborted"):
-                            thinking.stop()
+                            waiting.end()
                             aborted_text = early_intercept["text"]
                             if handle_quick_reply(aborted_text):
                                 continue
@@ -906,7 +885,7 @@ def main():
                         # Server-side short-circuit: server detected the
                         # easter egg and skipped LLM/TTS. Same handler.
                         if reply.get("easter_egg"):
-                            thinking.stop()
+                            waiting.end()
                             handle_easter_egg(reply["transcript"])
                             continue
 
@@ -915,7 +894,7 @@ def main():
                         # response WAV cached locally, so speak from
                         # cache rather than the server-rendered audio.
                         if reply.get("quick_reply"):
-                            thinking.stop()
+                            waiting.end()
                             if not handle_quick_reply(reply["transcript"]):
                                 # Cache miss — speak the server's text.
                                 fallback_text = reply.get("response") or ""
@@ -925,12 +904,12 @@ def main():
                             continue
 
                         if reply["unsupported_language"]:
-                            thinking.stop()
+                            waiting.end()
                             led.clear_active()
                             speaker.say(phrases.UNSUPPORTED_LANGUAGE)
                             continue
                         if reply["unclear"] or not reply["transcript"]:
-                            thinking.stop()
+                            waiting.end()
                             led.clear_active()
                             speaker.say(phrases.UNCLEAR)
                             continue
@@ -946,7 +925,7 @@ def main():
                         if handle_easter_egg(query_text):
                             continue
 
-                        thinking.stop()  # safety net if on_audio_start was missed
+                        waiting.end()  # safety net if on_audio_start was missed
                         led.clear_active()
                         log.info(f"Maya says: {reply['response']}")
 
@@ -958,7 +937,7 @@ def main():
                         continue
 
                     except StreamingUnavailable as e:
-                        thinking.stop()  # don't let the wait tone leak into the fallback path
+                        waiting.end()  # don't let a wait cue leak into the fallback path
                         log.warning(f"Streaming failed ({e}); using /ask_audio fallback.")
                         health.check_now()
                         # fall through to batch path below
@@ -967,13 +946,14 @@ def main():
                     stream, preroll=preroll_chunks
                 )
 
-                # IMMEDIATE feedback: switch LED to "thinking", speak a
-                # short Checking… phrase, and start the looping thinking
-                # tone BEFORE STT/LLM begin. Previously the user got
-                # silence + dark LED for the entire transcription window.
+                # Switch LED to "thinking" and arm the deferred wait cues
+                # before STT/LLM begin, so the user isn't left with silence
+                # and a dark LED for the whole transcription window. Arming
+                # is non-blocking: the batch path is slow enough that the
+                # acknowledgement will almost always fire, but on the rare
+                # fast turn it correctly stays quiet.
                 led.set_thinking()
-                speaker.say(phrases.CHECKING[int(time.time()) % len(phrases.CHECKING)])
-                thinking.start()
+                waiting.begin()
 
                 with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
                     tmp_path = tmp.name
@@ -1033,13 +1013,13 @@ def main():
                         pass
 
                 if unsupported:
-                    thinking.stop()
+                    waiting.end()
                     led.clear_active()
                     speaker.say(phrases.UNSUPPORTED_LANGUAGE)
                     continue
 
                 if not query_text:
-                    thinking.stop()
+                    waiting.end()
                     led.clear_active()
                     speaker.say(phrases.UNCLEAR)
                     continue
@@ -1048,7 +1028,7 @@ def main():
                 # transcript — run the local handler directly.
                 if server_easter_egg:
                     log.info(f"[remote] easter egg flagged by server: {server_easter_egg!r}")
-                    thinking.stop()
+                    waiting.end()
                     handle_easter_egg(query_text)
                     continue
 
@@ -1060,7 +1040,7 @@ def main():
                         continue
                     # Cache miss — speak the server-provided text directly.
                     if response_text:
-                        thinking.stop()
+                        waiting.end()
                         led.clear_active()
                         speaker.say(response_text)
                         continue
@@ -1085,7 +1065,7 @@ def main():
                     if response_text.startswith("Sorry, I cannot reach the Maya server"):
                         health.check_now()
 
-                thinking.stop()
+                waiting.end()
                 led.clear_active()
 
                 # Prefer server-rendered TTS when present (already mixed,
@@ -1127,10 +1107,13 @@ def main():
         health.stop()
         media.stop()
         led.shutdown()
-        # Release persistent output streams (thinking tone + WS player)
+        # Release persistent output streams (ambient bed + WS player)
         # before tearing down PyAudio, otherwise pa.terminate() hangs
-        # waiting for them.
+        # waiting for them. Cancel any armed wait cue first — a pending
+        # WaitCue thread would otherwise try to speak into a torn-down
+        # audio stack.
         try:
+            waiting.end()
             thinking.shutdown()
         except Exception:
             pass

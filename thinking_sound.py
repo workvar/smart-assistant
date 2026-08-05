@@ -1,13 +1,15 @@
 """
-Background "thinking" tone played while waiting on the LLM.
+Background ambient bed played while waiting on the LLM.
 
-The PyAudio output stream is opened once at construction (via the
-shared PyAudio instance) and reused across turns. Previously each
-`start()` re-initialised PyAudio + opened a new stream, costing
-150-300 ms before the first beep was audible — which the user
-perceived as "the wait sound takes ages to come on after I stop
-speaking". Pre-built audio frames mean the loop has zero per-call
-allocation work.
+Previously this pulsed a 220 Hz sine on/off roughly twice a second. A
+periodic beep is the one thing the ear refuses to tune out, so it read as
+nagging rather than reassuring. It now plays a continuous low-level
+ambient bed (see `ambient_bed.py`) that fades in and out, so the user
+perceives "Maya is still with me" without being pecked at.
+
+The PyAudio output stream is opened once and reused across turns. Each
+`start()` re-opening a stream used to cost 150-300 ms before anything was
+audible, which the user perceived as the cue lagging behind them.
 """
 from __future__ import annotations
 
@@ -17,41 +19,44 @@ import threading
 import numpy as np
 import pyaudio
 
+from ambient_bed import SAMPLE_RATE, build_bed
+
 log = logging.getLogger("maya-client")
 
 
 class ThinkingSound:
-    """Plays a gentle looping tone in a background thread while the API is processing."""
+    """Plays a soft looping ambient bed in a background thread."""
 
-    FREQ = 220          # Hz — low, unobtrusive
-    AMPLITUDE = 0.12    # 0.0–1.0
-    BEEP_SECS = 0.18    # duration of each tone pulse
-    PAUSE_SECS = 0.35   # silence between pulses
-    SAMPLE_RATE = 16000
+    SAMPLE_RATE = SAMPLE_RATE
+
+    # Written per iteration. 512 samples = 32 ms, so `stop()` takes effect
+    # within roughly one block and the bed never talks over Maya's reply.
+    BLOCK = 512
+
+    # Envelope times. The fade-in is slow enough that the bed seems to
+    # emerge from the room rather than switch on; the fade-out is quick so
+    # it is gone before the first word of the reply.
+    FADE_IN_SECS = 0.35
+    FADE_OUT_SECS = 0.12
 
     def __init__(self, pa: pyaudio.PyAudio, output_device_index: int = -1):
         self._pa = pa
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
         self._output_device_index = output_device_index
-        # Pre-build the PCM frames once — they never change.
-        self._beep = self._generate_beep().tobytes()
-        pause_samples = int(self.PAUSE_SECS * self.SAMPLE_RATE)
-        self._pause = np.zeros(pause_samples, dtype=np.float32).tobytes()
-        # Stream is opened lazily on first start() so a startup-only
-        # tooling mode that never plays the tone doesn't pay for it.
+        # Built once — the bed never changes.
+        self._bed = build_bed(sample_rate=self.SAMPLE_RATE)
+        self._fade_in_blocks = max(
+            1, int(self.FADE_IN_SECS * self.SAMPLE_RATE / self.BLOCK)
+        )
+        self._fade_out_blocks = max(
+            1, int(self.FADE_OUT_SECS * self.SAMPLE_RATE / self.BLOCK)
+        )
+        # Stream is opened lazily on first start() so a tooling mode that
+        # never plays the cue doesn't pay for it.
         self._stream = None
 
-    def _generate_beep(self) -> np.ndarray:
-        n = int(self.BEEP_SECS * self.SAMPLE_RATE)
-        t = np.linspace(0, self.BEEP_SECS, n, dtype=np.float32)
-        wave = (self.AMPLITUDE * np.sin(2 * np.pi * self.FREQ * t)).astype(np.float32)
-        # Smooth fade-in / fade-out to avoid clicks
-        fade = min(200, n // 4)
-        wave[:fade] *= np.linspace(0, 1, fade, dtype=np.float32)
-        wave[-fade:] *= np.linspace(1, 0, fade, dtype=np.float32)
-        return wave
-
+    # ------------------------------------------------------------------ #
     def _ensure_stream(self) -> None:
         if self._stream is not None:
             return
@@ -65,22 +70,61 @@ class ThinkingSound:
             kwargs["output_device_index"] = self._output_device_index
         self._stream = self._pa.open(**kwargs)
 
+    def _write_faded(self, block: np.ndarray, start_gain: float, end_gain: float):
+        ramp = np.linspace(start_gain, end_gain, block.size, dtype=np.float32)
+        self._stream.write((block * ramp).tobytes())
+
     def _play_loop(self):
+        """Fade in, loop the bed, fade out on stop."""
+        bed = self._bed
+        n = bed.size
+        pos = 0
+        block_idx = 0
         try:
             while not self._stop_event.is_set():
-                self._stream.write(self._beep)
-                if self._stop_event.is_set():
-                    break
-                self._stream.write(self._pause)
-        except Exception as e:
-            log.debug(f"Thinking-sound write failed: {e}")
+                # Wrap around the loop point without allocating on the
+                # common path.
+                if pos + self.BLOCK <= n:
+                    block = bed[pos : pos + self.BLOCK]
+                    pos += self.BLOCK
+                else:
+                    tail = bed[pos:]
+                    head = bed[: self.BLOCK - tail.size]
+                    block = np.concatenate((tail, head))
+                    pos = head.size
 
+                if block_idx < self._fade_in_blocks:
+                    g0 = block_idx / self._fade_in_blocks
+                    g1 = (block_idx + 1) / self._fade_in_blocks
+                    self._write_faded(block, g0, min(1.0, g1))
+                else:
+                    self._stream.write(block.tobytes())
+                block_idx += 1
+
+            # Fade out rather than cutting, so stopping doesn't click.
+            gain = 1.0 if block_idx >= self._fade_in_blocks else (
+                block_idx / self._fade_in_blocks
+            )
+            step = gain / self._fade_out_blocks
+            for _ in range(self._fade_out_blocks):
+                if pos + self.BLOCK > n:
+                    pos = 0
+                block = bed[pos : pos + self.BLOCK]
+                pos += self.BLOCK
+                self._write_faded(block, gain, max(0.0, gain - step))
+                gain = max(0.0, gain - step)
+        except Exception as e:
+            log.debug(f"Ambient-bed write failed: {e}")
+
+    # ------------------------------------------------------------------ #
     def start(self):
+        if self._thread is not None:
+            return  # already running — start() is called defensively
         self._ensure_stream()
         self._stop_event.clear()
         self._thread = threading.Thread(target=self._play_loop, daemon=True)
         self._thread.start()
-        log.debug("Thinking sound started.")
+        log.debug("Ambient bed started.")
 
     def stop(self):
         # Only log when something was actually running. The main loop calls
@@ -93,7 +137,7 @@ class ThinkingSound:
             self._thread.join(timeout=1.5)
             self._thread = None
         if was_running:
-            log.debug("Thinking sound stopped.")
+            log.debug("Ambient bed stopped.")
 
     def shutdown(self) -> None:
         """Close the persistent stream. Call once at app shutdown."""
