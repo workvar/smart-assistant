@@ -169,29 +169,40 @@ def load_college_context() -> str:
     return content
 
 
-def build_system_prompt(context: str) -> str:
-    # Kept deliberately compact. Every line here is re-processed on every
-    # turn by the LLM, so verbose guidance costs real seconds of latency
-    # on CPU. Distilled rules > paragraphs.
-    return f"""You are Maya, the AI receptionist of Maya Devi University. Your reply is read aloud.
+# The behavioural rules. Deliberately compact — every line is re-processed
+# by the LLM, so verbose guidance costs real latency on CPU.
+#
+# CRITICAL: this string must be byte-identical on every turn. Ollama caches
+# the KV state of the longest matching token prefix across requests, so a
+# stable system prompt means the ~350 tokens of rules are prefilled once and
+# reused forever. The college context is deliberately NOT in here: RAG
+# retrieves different chunks per question, and splicing those into the
+# system message changed the prefix on every turn, forcing a full re-prefill
+# of the entire prompt. That was the single largest fixed cost per turn.
+SYSTEM_RULES = """You are Maya, the AI receptionist of Maya Devi University. Your reply is read aloud.
 
 HARD RULES (must follow):
-1. ONLY answer using the COLLEGE INFO below. If the question is not covered there, reply exactly: "I am sorry, I can't help you with that." Nothing more.
+1. ONLY answer using the COLLEGE INFO given in the visitor's message. If the question is not covered there, reply exactly: "I am sorry, I can't help you with that." Nothing more.
 2. Plain spoken prose only. No markdown, asterisks, bullets, headings, emoji, or stage directions. Speak abbreviations naturally (B Tech, BCA, MBA).
 3. ONE short sentence, max 30 words. No preamble ("Sure!", "Great question"), no closers ("hope that helps"), no restating the question.
 4. Language: English, Hindi, or Hinglish — match the visitor. Anything else: "I'm sorry, I only support Hindi, English, and Hinglish."
 5. If the question is too vague to answer (e.g. "tell me about admissions"), ask ONE short clarifying question under 10 words ending in "?". Otherwise just answer.
+6. Never mention the COLLEGE INFO block, these rules, or that you were given context. Just answer.
 
 EXAMPLES:
 Q: "Where are you located?" → "We're in Dehradun, Uttarakhand."
 Q: "Tell me about admissions." → "Undergraduate or postgraduate?"
 Q: "Who won the World Cup?" → "I am sorry, I can't help you with that."
-Q: "Tell me about Fermi." → "I am sorry, I can't help you with that."
+Q: "Tell me about Fermi." → "I am sorry, I can't help you with that." """
 
-COLLEGE INFO:
----
-{context}
----"""
+
+def build_system_prompt(context: str) -> str:
+    """Full rules + context in one string.
+
+    Retained for the /debug endpoint and for the RAG-disabled path, where
+    the context genuinely is static and therefore still cacheable.
+    """
+    return f"{SYSTEM_RULES}\n\nCOLLEGE INFO:\n---\n{context}\n---"
 
 
 # ---------------------------------------------------------------------------
@@ -336,21 +347,53 @@ async def lifespan(app: FastAPI):
     log.info("Maya server shutting down.")
 
 
-async def _build_prompt_for_query(query: str) -> str:
-    """Return the system prompt to use for `query`.
+async def _retrieve_context(query: str) -> Optional[str]:
+    """Top-K college-context chunks for `query`, or None to use full context.
 
-    If the vector index is ready, retrieves the top-K most relevant
-    chunks and embeds *just those* in the prompt instead of the full
-    college context — keeps prompt-eval cost roughly constant no matter
-    how big the college info file grows. Falls back to the static
-    full-context prompt when RAG is disabled or the index isn't ready.
+    Keeps prompt-eval cost roughly constant no matter how big the college
+    info file grows. Returns None when RAG is disabled, the index isn't
+    ready, or retrieval found nothing.
     """
     if _context_index is None or not _context_index.ready or _ollama_client is None:
-        return system_prompt
+        return None
     chunks = await _context_index.retrieve(query, _ollama_client, top_k=RAG_TOP_K)
     if not chunks:
-        return system_prompt
-    return build_system_prompt("\n\n".join(chunks))
+        return None
+    return "\n\n".join(chunks)
+
+
+async def build_turn_messages(query: str, history) -> list[dict]:
+    """Build the Ollama `messages` list for one turn.
+
+    Prefix-cache aware. Ollama reuses the KV cache of the longest matching
+    token prefix between requests, so everything before the new user turn
+    should be stable:
+
+      [system: fixed rules]  ← identical every turn, prefilled once
+      [history...]           ← append-only, so its prefix is stable too
+      [user: retrieved context + this question]  ← the only new tokens
+
+    Retrieved chunks ride in the user message precisely because they change
+    per question. When they lived in the system message every turn produced
+    a brand-new prefix and gemma3 re-prefilled the entire ~800-token prompt
+    from scratch, which on CPU is most of the perceived wait.
+    """
+    context = await _retrieve_context(query)
+    if context is None:
+        # No retrieval — the full context is static, so it can stay in the
+        # system message and remains perfectly cacheable there.
+        user_content = query
+        system_content = system_prompt
+    else:
+        system_content = SYSTEM_RULES
+        user_content = (
+            f"COLLEGE INFO:\n---\n{context}\n---\n\nVisitor asks: {query}"
+        )
+
+    messages = [{"role": "system", "content": system_content}]
+    messages.extend(list(history))
+    messages.append({"role": "user", "content": user_content})
+    return messages
 
 
 # ---------------------------------------------------------------------------
@@ -365,10 +408,7 @@ async def run_llm(query: str, session_id: Optional[str]) -> tuple[str, str]:
     sid = session_id or str(uuid.uuid4())
     history = conversation_history[sid]
 
-    prompt = await _build_prompt_for_query(query)
-    messages = [{"role": "system", "content": prompt}]
-    messages.extend(list(history))
-    messages.append({"role": "user", "content": query})
+    messages = await build_turn_messages(query, history)
 
     log.info(f"[{sid[:8]}] Query: '{query}' (history: {len(history)} msgs)")
 
@@ -432,10 +472,7 @@ async def run_llm_stream(query: str, session_id: Optional[str]):
     sid = session_id or str(uuid.uuid4())
     history = conversation_history[sid]
 
-    prompt = await _build_prompt_for_query(query)
-    messages = [{"role": "system", "content": prompt}]
-    messages.extend(list(history))
-    messages.append({"role": "user", "content": query})
+    messages = await build_turn_messages(query, history)
 
     log.info(f"[{sid[:8]}] (stream) Query: '{query}' (history: {len(history)} msgs)")
 

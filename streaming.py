@@ -39,6 +39,7 @@ import asr
 import easter_eggs
 import quick_replies
 import streaming_tts
+from asr_stream import SpeculativeASR
 from text_cleaner import clean_for_tts
 from text_corrector import correct as correct_transcript
 from timing import TurnTimer
@@ -74,8 +75,10 @@ async def converse(ws: WebSocket):
     await ws.accept()
     log.info("[ws] client connected")
 
-    pcm_buf = bytearray()
     session_id: Optional[str] = None
+    # Owns the audio buffer AND pre-runs Whisper during the user's trailing
+    # pause, so `end_of_speech` usually finds the transcript already done.
+    speculative = SpeculativeASR(asr.transcribe_bytes, _pcm_to_wav_bytes)
 
     try:
         while True:
@@ -86,7 +89,8 @@ async def converse(ws: WebSocket):
                 break
 
             if (data := msg.get("bytes")) is not None:
-                pcm_buf.extend(data)
+                speculative.feed(data)
+                speculative.maybe_speculate()
                 continue
 
             if (text := msg.get("text")) is None:
@@ -101,14 +105,14 @@ async def converse(ws: WebSocket):
             kind = payload.get("type")
             if kind == "start":
                 session_id = payload.get("session_id")
-                pcm_buf.clear()
+                speculative.reset()
                 log.info(f"[ws] start session={session_id}")
 
             elif kind == "end_of_speech":
                 if not asr.is_ready():
                     await ws.send_json({"type": "error", "message": "asr not ready"})
                     continue
-                if not pcm_buf:
+                if speculative.is_empty:
                     await ws.send_json({"type": "unclear"})
                     continue
 
@@ -117,11 +121,11 @@ async def converse(ws: WebSocket):
                 # end so we can see where time actually goes.
                 timer = TurnTimer()
 
-                wav_bytes = _pcm_to_wav_bytes(bytes(pcm_buf), rate=16000)
-                pcm_buf.clear()
-
-                transcript, lang = asr.transcribe_bytes(wav_bytes)
-                timer.mark("asr")
+                # Usually resolves instantly: the decode was already run
+                # during the user's trailing pause. See asr_stream.py.
+                transcript, lang = await speculative.finalize()
+                timer.mark("asr_hit" if speculative.hit else "asr")
+                speculative.reset()
                 if transcript is None:
                     await ws.send_json({"type": "unsupported_language", "language": lang})
                     continue
