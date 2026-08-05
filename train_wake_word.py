@@ -64,6 +64,11 @@ After training update config.ini:
     threshold = 0.3
 """
 
+# PEP 563. The Pi's venv runs Python 3.9, where `list | None` in a signature
+# is evaluated at def time and raises TypeError. This makes every annotation
+# in the file a string instead, so the modern syntax is safe here.
+from __future__ import annotations
+
 import argparse
 import os
 import sys
