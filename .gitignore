@@ -40,3 +40,4 @@ config.ini
 
 # Voice model assets — too large for GitHub; fetched via pull scripts
 voices/
+.worktrees/
