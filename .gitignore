@@ -1,0 +1,24 @@
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Python
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Secrets and per-machine files
+.env
+.env.*
+!.env.example
+
+# Parked pre-monorepo git dirs and stale worktrees (see .legacy/README)
+.legacy/
+
+# Local tooling output
+.code-review-graph/
