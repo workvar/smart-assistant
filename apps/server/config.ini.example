@@ -1,0 +1,88 @@
+# ============================================================
+# Maya AI Receptionist - Server Configuration
+# ============================================================
+# This server runs on your main machine (not the Pi).
+# It bridges the Raspberry Pi client and the Ollama LLM.
+# ============================================================
+
+[OLLAMA]
+# IP/hostname of the machine running Ollama
+# Use "localhost" if Ollama is on the same machine as this server
+host = localhost
+# Default Ollama port
+port = 11434
+# The exact model name as it appears in `ollama list`
+model = gemma3:4b
+
+[SERVER]
+# Address this server should bind to
+# Use 0.0.0.0 to accept connections from the Pi on your LAN
+host = 0.0.0.0
+# Port the Pi will connect to (must match raspberry-pi/config.ini)
+port = 8000
+
+[CONTEXT]
+# Path to the college information file (relative to server.py location)
+college_info_file = college_context.txt
+
+[CONVERSATION]
+# Maximum number of past exchanges to keep in conversation history per session
+# Higher = more context-aware, but uses more memory/tokens
+max_history = 6
+
+[LOGGING]
+# Logging level: DEBUG, INFO, WARNING, ERROR
+level = INFO
+# Set to a file path to log to file, or leave blank to log to console only
+log_file =
+
+[WHISPER]
+# Server-side speech-to-text. The server runs Whisper for all clients
+# calling /ask_audio — this is where the heavy lifting moved off the
+# Raspberry Pi.
+#   tiny.en  ~39 MB   — fast on any CPU
+#   base.en  ~74 MB   — recommended (fast + accurate on x86)
+#   small    ~244 MB  — multilingual
+#   medium   ~769 MB  — best accuracy, needs decent CPU/GPU
+model_size = base.en
+
+# Pin a language to skip auto-detection (faster + more accurate on
+# short clips).   en = English   |   hi = Hindi   |   blank = auto
+language = en
+
+[TTS]
+# Server-side TTS — dual engine, CPU only.
+#
+# Routing is automatic:
+#   English text   → Kokoro 82M ONNX  (Apache 2.0, natural prosody,
+#                                       faster-than-realtime on CPU).
+#   Hindi text     → Piper hi_IN voice (subprocess).
+#
+# The text router looks for Devanagari characters; if any are found
+# the response is synthesised by Piper Hindi, otherwise by Kokoro.
+# If a back end is unavailable, the other one takes over (Piper
+# becomes the universal fallback). When everything fails the Pi's
+# local Piper handles that single response.
+#
+# Files needed (all provisioned by scripts/setup.sh or scripts/setup.ps1):
+#   1. Piper binary on PATH:  https://github.com/rhasspy/piper
+#   2. Piper English voice:   voices/en_US-amy-medium.onnx
+#   3. Piper Hindi voice:     voices/hi_IN-priyamvada-medium.onnx
+#                             (female; matches the Kokoro English voice gender)
+#   4. Kokoro ONNX model:     voices/kokoro-v1.0.onnx
+#   5. Kokoro voices pack:    voices/voices-v1.0.bin
+
+# Piper English fallback (also used if Kokoro isn't installed).
+voice_path = voices/en_US-amy-medium.onnx
+
+# Piper Hindi voice (female, priyamvada) — required for Hindi replies.
+voice_path_hi = voices/hi_IN-priyamvada-medium.onnx
+
+# Kokoro ONNX (preferred English engine). Skip both lines to disable
+# Kokoro and run all English through Piper.
+kokoro_model = voices/kokoro-v1.0.onnx
+kokoro_voices = voices/voices-v1.0.bin
+
+# Kokoro voice id. Common picks: af_heart, af_bella, am_michael,
+# bf_emma, bm_lewis. See the kokoro-onnx voices pack for the full list.
+kokoro_voice = af_heart
