@@ -22,3 +22,6 @@ __pycache__/
 
 # Local tooling output
 .code-review-graph/
+
+# Per-machine Claude Code settings (untracked in the original repos too)
+.claude/
