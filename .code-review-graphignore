@@ -13,4 +13,4 @@
 **/media/
 
 # Profile knowledge text is data, not code
-profiles/**/knowledge.txt
+**/profiles/**/knowledge.txt

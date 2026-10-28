@@ -1,5 +1,5 @@
 # Maya, the receptionist for Maya Devi University.
-# Everything not set here comes from packages/personalization defaults.toml.
+# Everything not set here comes from server/personalization defaults.toml.
 
 [identity]
 assistant_name = "Maya"

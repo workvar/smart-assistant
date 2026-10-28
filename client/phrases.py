@@ -2,7 +2,7 @@
 Fixed phrases the assistant speaks during the main loop.
 
 The wording comes from the active personalization profile (see
-profiles/ and packages/personalization). These are pre-rendered to WAV at
+server/personalization/profiles and server/personalization). These are pre-rendered to WAV at
 startup so playback skips Piper's subprocess-startup cost on every
 utterance, which matters on slow Pi hardware where each fresh TTS call
 adds 1-2 s of latency.

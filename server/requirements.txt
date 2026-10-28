@@ -30,5 +30,5 @@ kokoro-onnx>=0.4.0
 # streaming pipeline announces to the Pi.
 scipy>=1.10
 
-# Shared personalization package (packages/personalization) reads TOML profiles.
+# Shared personalization package (server/personalization) reads TOML profiles.
 tomli>=2.0; python_version < "3.11"

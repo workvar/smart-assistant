@@ -1,6 +1,6 @@
 # Example profile for a different deployment. Copy it with:
 #   python -m personalization new my-site --assistant Sam --org "Sam's Shop"
-# Only set what differs from packages/personalization defaults.toml.
+# Only set what differs from server/personalization defaults.toml.
 
 [identity]
 assistant_name = "Aria"
