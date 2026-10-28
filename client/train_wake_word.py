@@ -602,7 +602,11 @@ def main():
     # multiple wake words doesn't overwrite the previous one's data.
     slug = primary_phrase.lower().replace(".", "")
     slug = "_".join(slug.split())
-    output_path = Path(args.output or f"{slug}.onnx")
+    # With no --phrase given we are training the profile's own wake word,
+    # so the output must be the file name the client expects.
+    profile_default = args.phrase == ",".join(get_profile().wake.phrases)
+    default_output = get_profile().wake.model_file if profile_default else f"{slug}.onnx"
+    output_path = Path(args.output or default_output)
     samples_dir = Path(args.samples_dir or f"wake_word_samples/{slug}")
 
     if args.test_only:

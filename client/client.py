@@ -48,6 +48,7 @@ from streaming_pipeline import StreamingPipeline, StreamingUnavailable
 from thinking_sound import ThinkingSound
 from wait_cue import WaitCue
 from wake_word import WakeWordDetector
+from wake_model import resolve_wake_models
 
 # ---------------------------------------------------------------------------
 # Platform detection
@@ -330,9 +331,10 @@ def main():
     # Wake-word models. Accepts a single path or a comma-separated list
     # so the DJ flow can have its own dedicated wake word that bypasses
     # the normal Maya pipeline.
-    wake_word_models = [
-        m.strip() for m in cfg["WAKE_WORD"]["model"].split(",") if m.strip()
-    ]
+    # "auto" expands to the active personalization profile's model file.
+    wake_word_models = resolve_wake_models(
+        cfg["WAKE_WORD"].get("model", "auto"), Path(__file__).resolve().parent
+    )
     wake_word_thresh  = float(cfg["WAKE_WORD"]["threshold"])
     infer_fw_raw      = cfg["WAKE_WORD"].get("inference_framework", "auto")
     # False-positive guards — see wake_word.py. Together these let the
