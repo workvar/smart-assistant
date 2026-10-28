@@ -31,6 +31,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from persona import get_profile
+
 SAMPLE_RATE = 16000
 
 # Ordinary things said near a college reception desk. Kept deliberately
@@ -82,7 +84,9 @@ _NEAR_MISS_SUBS = {
 
 
 def _variants_for_word(word: str) -> list:
-    return _NEAR_MISS_SUBS.get(word.lower().strip(".,"), [])
+    key = word.lower().strip(".,")
+    extra = get_profile().wake.confusables.get(key, [])
+    return list(dict.fromkeys([*_NEAR_MISS_SUBS.get(key, []), *extra]))
 
 
 def near_miss_phrases(wake_phrases) -> list:

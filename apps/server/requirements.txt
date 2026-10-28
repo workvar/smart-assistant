@@ -29,3 +29,6 @@ kokoro-onnx>=0.4.0
 # Used to resample Kokoro's 24 kHz output to the 22.05 kHz the
 # streaming pipeline announces to the Pi.
 scipy>=1.10
+
+# Shared personalization package (packages/personalization) reads TOML profiles.
+tomli>=2.0; python_version < "3.11"

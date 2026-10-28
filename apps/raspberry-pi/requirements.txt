@@ -77,3 +77,6 @@ numpy>=2.0.0
 #     safe to have in requirements.txt for every platform.
 adafruit-circuitpython-neopixel-spi>=1.0
 adafruit-blinka>=8.0
+
+# Shared personalization package (packages/personalization) reads TOML profiles.
+tomli>=2.0; python_version < "3.11"

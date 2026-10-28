@@ -39,6 +39,7 @@ from pydantic import BaseModel
 
 import asr
 import easter_eggs
+import persona
 import quick_replies
 import streaming  # WebSocket /ws/converse router
 import streaming_tts
@@ -69,7 +70,12 @@ OLLAMA_URL = f"http://{OLLAMA_HOST}:{OLLAMA_PORT}/api/chat"
 
 SERVER_HOST = cfg["SERVER"]["host"]
 SERVER_PORT = int(cfg["SERVER"]["port"])
-COLLEGE_INFO_FILE = cfg["CONTEXT"]["college_info_file"]
+PROFILE = persona.get_profile()
+# Blank in config.ini means: use the active profile's knowledge file.
+COLLEGE_INFO_FILE = (
+    cfg["CONTEXT"].get("college_info_file", "").strip()
+    or str(PROFILE.knowledge_path)
+)
 MAX_HISTORY = int(cfg["CONVERSATION"]["max_history"])
 
 LOG_LEVEL = cfg["LOGGING"]["level"].upper()
@@ -128,15 +134,7 @@ for _noisy in (
 # ---------------------------------------------------------------------------
 # College context loader
 # ---------------------------------------------------------------------------
-FALLBACK_CONTEXT = (
-    "You are Maya, a friendly and professional AI receptionist for a college named Maya Devi University. "
-    "Help visitors with general enquiries, directions, and information. "
-    "Give short and concise answers based on college context."
-    "Ask for clarification if the question is ambiguous."
-    "Use 'we' and 'our' when referring to the college. "
-    "Use as few words as possible since the response will be spoken aloud. "
-    "If you do not know something specific, politely direct them to the main office."
-)
+FALLBACK_CONTEXT = persona.fallback_context(PROFILE)
 
 def _make_silence_wav(seconds: float = 1.0, rate: int = 16000) -> bytes:
     """Build a tiny mono int16 silent WAV — used to warm Whisper."""
@@ -179,21 +177,7 @@ def load_college_context() -> str:
 # retrieves different chunks per question, and splicing those into the
 # system message changed the prefix on every turn, forcing a full re-prefill
 # of the entire prompt. That was the single largest fixed cost per turn.
-SYSTEM_RULES = """You are Maya, the AI receptionist of Maya Devi University. Your reply is read aloud.
-
-HARD RULES (must follow):
-1. ONLY answer using the COLLEGE INFO given in the visitor's message. If the question is not covered there, reply exactly: "I am sorry, I can't help you with that." Nothing more.
-2. Plain spoken prose only. No markdown, asterisks, bullets, headings, emoji, or stage directions. Speak abbreviations naturally (B Tech, BCA, MBA).
-3. ONE short sentence, max 30 words. No preamble ("Sure!", "Great question"), no closers ("hope that helps"), no restating the question.
-4. Language: English, Hindi, or Hinglish — match the visitor. Anything else: "I'm sorry, I only support Hindi, English, and Hinglish."
-5. If the question is too vague to answer (e.g. "tell me about admissions"), ask ONE short clarifying question under 10 words ending in "?". Otherwise just answer.
-6. Never mention the COLLEGE INFO block, these rules, or that you were given context. Just answer.
-
-EXAMPLES:
-Q: "Where are you located?" → "We're in Dehradun, Uttarakhand."
-Q: "Tell me about admissions." → "Undergraduate or postgraduate?"
-Q: "Who won the World Cup?" → "I am sorry, I can't help you with that."
-Q: "Tell me about Fermi." → "I am sorry, I can't help you with that." """
+SYSTEM_RULES = persona.system_rules(PROFILE)
 
 
 def build_system_prompt(context: str) -> str:
@@ -202,7 +186,7 @@ def build_system_prompt(context: str) -> str:
     Retained for the /debug endpoint and for the RAG-disabled path, where
     the context genuinely is static and therefore still cacheable.
     """
-    return f"{SYSTEM_RULES}\n\nCOLLEGE INFO:\n---\n{context}\n---"
+    return persona.system_prompt(PROFILE, context)
 
 
 # ---------------------------------------------------------------------------
@@ -231,7 +215,7 @@ async def lifespan(app: FastAPI):
     global college_context, system_prompt, _ollama_client, _context_index
     college_context = load_college_context()
     system_prompt = build_system_prompt(college_context)
-    log.info(f"Maya server starting — model: {OLLAMA_MODEL} | Ollama: {OLLAMA_URL}")
+    log.info(f"{PROFILE.identity.assistant_name} server starting — model: {OLLAMA_MODEL} | Ollama: {OLLAMA_URL}")
     # Heavy lifting that previously ran on the Pi: load Whisper + Piper.
     asr.init(model_size=WHISPER_MODEL, language=WHISPER_LANG)
     server_tts.init(
@@ -387,7 +371,7 @@ async def build_turn_messages(query: str, history) -> list[dict]:
     else:
         system_content = SYSTEM_RULES
         user_content = (
-            f"COLLEGE INFO:\n---\n{context}\n---\n\nVisitor asks: {query}"
+            f"{persona.context_block(PROFILE, context)}\n\nVisitor asks: {query}"
         )
 
     messages = [{"role": "system", "content": system_content}]
@@ -525,8 +509,8 @@ async def run_llm_stream(query: str, session_id: Optional[str]):
 # FastAPI app
 # ---------------------------------------------------------------------------
 app = FastAPI(
-    title="Maya AI Receptionist",
-    description="Backend server for the Maya college receptionist AI.",
+    title=PROFILE.service.api_title,
+    description=PROFILE.service.api_description,
     version="1.0.0",
     lifespan=lifespan,
 )

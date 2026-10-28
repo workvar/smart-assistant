@@ -1,0 +1,7 @@
+Grand Example Hotel, Knowledge Base (sample)
+
+Check-in: 2 PM. Check-out: 11 AM.
+Breakfast: 7 AM to 10 AM, ground floor restaurant.
+Spa: open 9 AM to 8 PM, bookings at the front desk.
+Parking: free for guests, entrance on the east side.
+Wi-Fi: free in all rooms, network name GrandGuest.

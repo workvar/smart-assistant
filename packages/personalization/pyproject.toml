@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "personalization"
+version = "0.1.0"
+description = "Profile-driven persona, branding and knowledge config shared by the server and the device client."
+requires-python = ">=3.9"
+dependencies = ['tomli>=2.0; python_version < "3.11"']
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+personalization = ["defaults.toml"]

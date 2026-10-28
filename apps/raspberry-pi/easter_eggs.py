@@ -8,22 +8,19 @@ are forgiving: case-insensitive, optional apostrophes, flexible spacing.
 from __future__ import annotations
 
 import re
-from typing import Optional
+
+from persona import dj_pattern, get_profile
 
 # "It's party time", "Its party time", "party time"
 _PARTY = re.compile(r"\b(it'?s\s+)?party\s+time\b", re.IGNORECASE)
 
-# "Sing happy birthday", "Happy birthday", "Happy birthday Maya"
+# "Sing happy birthday", "Happy birthday", "Happy birthday <name>"
 _BIRTHDAY = re.compile(r"\b(sing\s+)?happy\s+birth\s*day\b", re.IGNORECASE)
 
-# "Hello John" / "Hi John" / "Hey John" / "Hello Johnny" — opens DJ
-# mode. Maya says a greeting, then listens for the song name in a
-# follow-up turn (no LLM round-trip). Whisper occasionally hears
-# "Joan" instead of "John" so we allow that spelling too.
-_DJ_REQUEST = re.compile(
-    r"\b(hello|hi|hey)\s*[,.\-]?\s+(john(?:ny)?|jon|joan)\b",
-    re.IGNORECASE,
-)
+# "Hello <DJ name>" opens DJ mode. The name and its mis-hearings (for
+# example "Joan" for "John") come from the profile's [dj] table; the
+# pattern is None when DJ mode is disabled.
+_DJ_REQUEST = dj_pattern(get_profile())
 
 
 def is_party(text: str) -> bool:
@@ -35,5 +32,5 @@ def is_birthday(text: str) -> bool:
 
 
 def is_dj_request(text: str) -> bool:
-    """True if the user is opening DJ mode ('Hello John')."""
-    return bool(text and _DJ_REQUEST.search(text))
+    """True if the user is opening DJ mode."""
+    return bool(text and _DJ_REQUEST is not None and _DJ_REQUEST.search(text))

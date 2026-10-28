@@ -1,0 +1,16 @@
+# Parked pre-monorepo git dirs and stale worktrees
+.legacy/
+
+# Virtualenvs and caches
+**/venv/
+**/.venv/
+**/__pycache__/
+
+# Binary and training assets, nothing to parse
+**/wake_word_samples/
+**/voices/
+**/voice_cache/
+**/media/
+
+# Profile knowledge text is data, not code
+profiles/**/knowledge.txt

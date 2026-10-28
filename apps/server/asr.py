@@ -11,6 +11,8 @@ import io
 import logging
 from typing import Optional, Tuple
 
+import persona
+
 log = logging.getLogger("maya-server")
 
 _model = None
@@ -26,13 +28,7 @@ _initial_prompt: Optional[str] = None
 # Default prompt — covers the common ways visitors phrase questions
 # plus the college-specific proper nouns. Whisper biases toward this
 # vocabulary but is NOT forced to use it, so other phrasings still work.
-_DEFAULT_INITIAL_PROMPT = (
-    "Maya Devi University. Tell me about the admissions. "
-    "Tell me about the sports facilities, the library, the canteen, "
-    "the hostel, the fees, the campus, the courses, the departments, "
-    "the principal, the timetable. Where is the office? "
-    "What are the timings? B Tech, M Tech, BCA, MBA."
-)
+_DEFAULT_INITIAL_PROMPT = persona.get_profile().asr.initial_prompt
 
 
 def init(

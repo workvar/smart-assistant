@@ -79,6 +79,7 @@ from pathlib import Path
 # IMPORTANT: tune the host (set BLAS thread caps on Pi) BEFORE importing
 # numpy / scipy / sklearn / onnxruntime — those libs read the env vars once
 # at import time.
+from persona import get_profile
 from platform_check import apply_pi_runtime_tuning, make_ort_session_options
 _HOST_CFG = apply_pi_runtime_tuning()
 
@@ -556,7 +557,7 @@ def test_model(model_path: str, threshold: float = 0.5, duration: int = 30,
 # ---------------------------------------------------------------------------
 def main():
     parser = argparse.ArgumentParser(description="Train a custom wake-word model")
-    parser.add_argument("--phrase",        default="Hello Milli,Hi Milli,Hello Milly,Hi Milly,Hello Mille,Hi Mille",
+    parser.add_argument("--phrase",        default=",".join(get_profile().wake.phrases),
                         help=('Wake phrase(s) to train on. Comma-separate '
                               'multiple sound-alike phrases to train one model '
                               'on all of them. Example: '

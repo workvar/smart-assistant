@@ -22,8 +22,10 @@ host = 0.0.0.0
 port = 8000
 
 [CONTEXT]
-# Path to the college information file (relative to server.py location)
-college_info_file = college_context.txt
+# Optional override for the knowledge file (relative to server.py location).
+# Leave blank to use the active profile's knowledge file; the profile is
+# chosen with the PERSONA_PROFILE environment variable (see profiles/).
+college_info_file =
 
 [CONVERSATION]
 # Maximum number of past exchanges to keep in conversation history per session
