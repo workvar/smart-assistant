@@ -25,3 +25,20 @@ __pycache__/
 
 # Per-machine Claude Code settings (untracked in the original repos too)
 .claude/
+
+# Large or generated assets that must never be committed
+venv/
+.venv/
+env/
+node_modules/
+wake_word_samples*/
+voices/
+voice_cache/
+models/
+.cache/
+*.bin
+*.so
+*.dylib
+config.ini
+config.local.ini
+.worktrees/
