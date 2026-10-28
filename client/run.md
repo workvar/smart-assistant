@@ -4,7 +4,7 @@
 
 Linux / macOS:
 ```bash
-cd raspberry-pi
+cd client
 chmod +x scripts/install.sh && ./scripts/install.sh
 # edit config.ini → set host to your server's IP
 ./scripts/run.sh
@@ -12,7 +12,7 @@ chmod +x scripts/install.sh && ./scripts/install.sh
 
 Windows (PowerShell):
 ```powershell
-cd raspberry-pi
+cd client
 Set-ExecutionPolicy -Scope Process Bypass
 .\scripts\install.ps1
 # edit config.ini → set host to your server's IP

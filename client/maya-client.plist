@@ -22,15 +22,15 @@
     <key>ProgramArguments</key>
     <array>
         <!-- Update this path to where you installed Maya -->
-        <string>/Users/YOURUSERNAME/maya-receptionist/raspberry-pi/venv/bin/python</string>
-        <string>/Users/YOURUSERNAME/maya-receptionist/raspberry-pi/client.py</string>
+        <string>/Users/YOURUSERNAME/maya-receptionist/client/venv/bin/python</string>
+        <string>/Users/YOURUSERNAME/maya-receptionist/client/client.py</string>
         <string>--config</string>
-        <string>/Users/YOURUSERNAME/maya-receptionist/raspberry-pi/config.ini</string>
+        <string>/Users/YOURUSERNAME/maya-receptionist/client/config.ini</string>
     </array>
 
     <key>WorkingDirectory</key>
     <!-- Update this path too -->
-    <string>/Users/YOURUSERNAME/maya-receptionist/raspberry-pi</string>
+    <string>/Users/YOURUSERNAME/maya-receptionist/client</string>
 
     <!-- Start at login -->
     <key>RunAtLoad</key>

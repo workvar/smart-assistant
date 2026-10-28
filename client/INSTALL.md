@@ -29,7 +29,7 @@ arecord -l
 ```bash
 cd ~
 git clone <your-repo-url> maya-ai
-cd maya-ai/raspberry-pi
+cd maya-ai/client
 ```
 
 ## 4. One-shot setup
@@ -99,7 +99,7 @@ sudo systemctl restart maya-client
 journalctl -u maya-client -f
 ```
 
-If you ever need to edit the unit, the template in `raspberry-pi/maya-client.service` shows the expected `WorkingDirectory` / `ExecStart` shape — point `WorkingDirectory` at the cloned `raspberry-pi/` folder and `ExecStart` at `<that-folder>/venv/bin/python client.py --config config.ini`.
+If you ever need to edit the unit, the template in `client/maya-client.service` shows the expected `WorkingDirectory` / `ExecStart` shape — point `WorkingDirectory` at the cloned `client/` folder and `ExecStart` at `<that-folder>/venv/bin/python client.py --config config.ini`.
 
 ## 9. Optional LED smoke test
 

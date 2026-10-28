@@ -1,7 +1,7 @@
 """
 Server-side easter-egg phrase detection.
 
-Mirrors raspberry-pi/easter_eggs.py so the server can short-circuit
+Mirrors client/easter_eggs.py so the server can short-circuit
 the LLM/TTS pipeline before any tokens are generated. The Pi still
 plays the actual party/birthday audio locally; the server just sends
 back a marker telling the Pi which handler to run.
