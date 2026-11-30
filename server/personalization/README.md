@@ -2,7 +2,7 @@
 
 A small, dependency-free Python package (Python 3.9+, plus `tomli` below 3.11) that turns a TOML **profile** into everything that makes the assistant belong to one organization: its name, the wake phrases and wake model file, the LLM system rules, quick replies, spoken phrases, the Whisper vocabulary prompt and the seed knowledge file.
 
-The server imports it straight from `personalization/src` (it adds that folder to `sys.path`), so no separate install is needed. Full guide: [Personalization Profiles](https://github.com/workvar/smart-assistant/wiki/Personalization-Profiles).
+The server imports it straight from `personalization/src` (it adds that folder to `sys.path`), so no separate install is needed. Full guide: [Personalization Profiles](https://github.com/workvar/mayaai-server/wiki/Personalization-Profiles).
 
 ## Layout
 

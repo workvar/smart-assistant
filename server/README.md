@@ -1,10 +1,10 @@
-# Smart Assistant server
+# Smart Assistant server (mayaai-server)
 
 The server does all of the work for every desk device: audio processing, wake word detection, deciding when a visitor has stopped talking, interruptions, speech recognition, knowledge search, the language model, speech synthesis, wake word training and the admin console.
 
 It is a Python 3 FastAPI application (`app/`) with a React admin console (`admin-ui/`) and a shared profile package (`personalization/`).
 
-Full guides: [Server Installation: macOS](https://github.com/workvar/smart-assistant/wiki/Server-Installation-macOS), [Server Installation: Windows](https://github.com/workvar/smart-assistant/wiki/Server-Installation-Windows), [Server Code Reference](https://github.com/workvar/smart-assistant/wiki/Server-Code-Reference).
+Full guides: [Server Installation: macOS](https://github.com/workvar/mayaai-server/wiki/Server-Installation-macOS), [Server Installation: Windows](https://github.com/workvar/mayaai-server/wiki/Server-Installation-Windows), [Server Code Reference](https://github.com/workvar/mayaai-server/wiki/Server-Code-Reference).
 
 ## System requirements
 
@@ -19,6 +19,19 @@ Full guides: [Server Installation: macOS](https://github.com/workvar/smart-assis
 | Ollama | Installed and running, default `http://localhost:11434` |
 | Tools | `curl` (setup), `ffmpeg` optional (MP3/M4A/WebM sample uploads) |
 | Network | Inbound TCP 8000 from the devices and admin browsers |
+
+## Get the code
+
+The device client is a separate repository. Clone both side by side; the server's end-to-end test and the docs expect this layout:
+
+```bash
+mkdir smart-assistant && cd smart-assistant
+git clone https://github.com/workvar/mayaai-server.git server
+git clone https://github.com/workvar/mayaai-client.git client
+cd server
+```
+
+This repository also holds the system documentation in [`docs/`](https://github.com/workvar/mayaai-server/tree/main/docs) and the source of the [wiki](https://github.com/workvar/mayaai-server/wiki) in [`docs/wiki/`](https://github.com/workvar/mayaai-server/tree/main/docs/wiki). Publish the wiki with `bash docs/publish-wiki.sh`.
 
 ## Install
 
@@ -75,7 +88,7 @@ Every key is optional. Paths are relative to `server/`.
 
 ### Runtime settings (admin console, no restart)
 
-Wake sensitivity, noise reduction, end-of-speech timing, barge-in, answer length and volume are edited on the **Settings** page and stored in `data/settings.json`. See [Settings Reference](https://github.com/workvar/smart-assistant/wiki/Settings-Reference).
+Wake sensitivity, noise reduction, end-of-speech timing, barge-in, answer length and volume are edited on the **Settings** page and stored in `data/settings.json`. See [Settings Reference](https://github.com/workvar/mayaai-server/wiki/Settings-Reference).
 
 ### Environment variables
 
@@ -116,7 +129,7 @@ Open `http://<server-ip>:8000/admin/` for the console.
 | `/ws/device` | WebSocket | Device audio link |
 | `/docs`, `/openapi.json` | HTTP | FastAPI's generated docs for the plain HTTP routes |
 
-API docs: [API Overview](https://github.com/workvar/smart-assistant/wiki/API-Overview), [GraphQL API](https://github.com/workvar/smart-assistant/wiki/GraphQL-API), [GraphQL Schema](https://github.com/workvar/smart-assistant/wiki/GraphQL-Schema) (also [`docs/schema.graphql`](../docs/schema.graphql)), [Device Protocol](https://github.com/workvar/smart-assistant/wiki/Device-Protocol).
+API docs: [API Overview](https://github.com/workvar/mayaai-server/wiki/API-Overview), [GraphQL API](https://github.com/workvar/mayaai-server/wiki/GraphQL-API), [GraphQL Schema](https://github.com/workvar/mayaai-server/wiki/GraphQL-Schema) (also [`docs/schema.graphql`](https://github.com/workvar/mayaai-server/blob/main/docs/schema.graphql)), [Device Protocol](https://github.com/workvar/mayaai-server/wiki/Device-Protocol).
 
 Quick test without a device:
 
@@ -154,7 +167,7 @@ curl -s http://localhost:8000/graphql -H 'Content-Type: application/json' \
 | `app/events/` | In-process event bus feeding the live console |
 | `app/tools/` | CLI helpers, e.g. `python -m app.tools.import_samples` |
 
-More detail, including where to look when something breaks: [Server Code Reference](https://github.com/workvar/smart-assistant/wiki/Server-Code-Reference).
+More detail, including where to look when something breaks: [Server Code Reference](https://github.com/workvar/mayaai-server/wiki/Server-Code-Reference).
 
 ## Tests
 
@@ -163,11 +176,11 @@ venv/bin/python -m pytest                 # all server tests
 venv/bin/python -m pytest tests/test_api.py -k settings
 ```
 
-Whisper, voices, Ollama, Silero and the wake model are replaced by deterministic fakes (`tests/fakes.py`). `test_client_e2e.py` drives the real `client/smart_assistant_client` against a live server; `test_training.py` runs a small real training job. See [Testing](https://github.com/workvar/smart-assistant/wiki/Testing).
+Whisper, voices, Ollama, Silero and the wake model are replaced by deterministic fakes (`tests/fakes.py`). `test_client_e2e.py` drives the real device client (from `../client` or `SMART_ASSISTANT_CLIENT_DIR`, skipped if absent) against a live server; `test_training.py` runs a small real training job. See [Testing](https://github.com/workvar/mayaai-server/wiki/Testing).
 
 ## Deploy
 
-- Production layout, Windows service (NSSM or Task Scheduler), backups, updates, HTTPS via a reverse proxy: [Deployment and Operations](https://github.com/workvar/smart-assistant/wiki/Deployment-and-Operations).
+- Production layout, Windows service (NSSM or Task Scheduler), backups, updates, HTTPS via a reverse proxy: [Deployment and Operations](https://github.com/workvar/mayaai-server/wiki/Deployment-and-Operations).
 - GPU recognition: set `[WHISPER] device = cuda`, `compute_type = float16`, and consider `model_size = small.en`.
 - Firewall: allow inbound TCP 8000 on the **Private** profile only.
 - There is **no authentication**. Keep the server on a trusted LAN.
@@ -182,4 +195,4 @@ Whisper, voices, Ollama, Silero and the wake model are replaced by deterministic
 | "No wake model available" on the Live page (`wake_model_missing`), nothing wakes | Train a model on the Wake word page, or activate a built-in model |
 | Device cannot connect | Server bound to `0.0.0.0`, firewall allows 8000, device `config.ini` points at the right IP |
 
-More: [Troubleshooting](https://github.com/workvar/smart-assistant/wiki/Troubleshooting).
+More: [Troubleshooting](https://github.com/workvar/mayaai-server/wiki/Troubleshooting).

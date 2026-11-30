@@ -62,15 +62,15 @@ Copy the whole folder while the server is stopped, or at least copy `knowledge.d
 ## Updating
 
 ```bash
-git pull
-cd server && bash scripts/setup.sh --skip-piper --skip-voices --skip-ollama    # packages and admin build
+cd smart-assistant/server && git pull
+bash scripts/setup.sh --skip-piper --skip-voices --skip-ollama    # packages and admin build
 # restart the server
 ```
 
 On each Pi:
 
 ```bash
-cd ~/smart-assistant && git pull && cd client && ./scripts/install.sh && sudo systemctl restart smart-assistant-client
+cd ~/smart-assistant/client && git pull && ./scripts/install.sh && sudo systemctl restart smart-assistant-client
 ```
 
 Devices reconnect on their own after a server restart.

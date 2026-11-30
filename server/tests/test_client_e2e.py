@@ -6,6 +6,7 @@ audio and another pulls rendered speaker audio from the client's mixer.
 from __future__ import annotations
 
 import asyncio
+import os
 import socket
 import sys
 import threading
@@ -18,7 +19,13 @@ import uvicorn
 
 from .fakes import WAKE_AMP, silence, tone
 
-CLIENT_DIR = Path(__file__).resolve().parents[2] / "client"
+# The client lives in its own repository (mayaai-client). Clone it next to the
+# server as ../client, or point SMART_ASSISTANT_CLIENT_DIR at it; otherwise
+# this end-to-end test is skipped.
+CLIENT_DIR = Path(os.environ.get("SMART_ASSISTANT_CLIENT_DIR",
+                                 Path(__file__).resolve().parents[2] / "client"))
+if not (CLIENT_DIR / "smart_assistant_client").is_dir():
+    pytest.skip(f"device client not found at {CLIENT_DIR}", allow_module_level=True)
 sys.path.insert(0, str(CLIENT_DIR))
 
 from smart_assistant_client.device import Device  # noqa: E402

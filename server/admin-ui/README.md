@@ -2,7 +2,7 @@
 
 A React 18 + TypeScript single-page app, built with Vite and served by the server at `/admin/`. It talks to the server only through GraphQL at `/graphql` (HTTP for queries and mutations, `graphql-ws` WebSocket for subscriptions) and fetches sample audio from `/media/samples/{id}.wav`.
 
-User guide: [Admin Console](https://github.com/workvar/smart-assistant/wiki/Admin-Console). Developer guide: [Admin UI Development](https://github.com/workvar/smart-assistant/wiki/Admin-UI-Development).
+User guide: [Admin Console](https://github.com/workvar/mayaai-server/wiki/Admin-Console). Developer guide: [Admin UI Development](https://github.com/workvar/mayaai-server/wiki/Admin-UI-Development).
 
 ## Requirements
 
@@ -55,4 +55,4 @@ After `npm run build`, reload `http://<server>:8000/admin/`; no server restart i
 ## Notes
 
 - Browsers allow microphone recording only on `https://` or `localhost`. From another machine, record on the device, upload files, or put the server behind HTTPS.
-- When you add or change a GraphQL field on the server, update `src/api/types.ts` and `src/api/operations.ts`, and regenerate `docs/schema.graphql` (see the [GraphQL API](https://github.com/workvar/smart-assistant/wiki/GraphQL-API) page).
+- When you add or change a GraphQL field on the server, update `src/api/types.ts` and `src/api/operations.ts`, and regenerate `docs/schema.graphql` (see the [GraphQL API](https://github.com/workvar/mayaai-server/wiki/GraphQL-API) page).

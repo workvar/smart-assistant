@@ -1,6 +1,6 @@
 # GraphQL Schema
 
-The complete schema served at `/graphql`, generated from `server/app/api/` (Strawberry). Field names are camelCase; the Python resolvers use snake_case. The source copy is [`docs/schema.graphql`](https://github.com/workvar/smart-assistant/blob/main/docs/schema.graphql). Operation-by-operation notes are on [GraphQL API](GraphQL-API); transport details on [API Overview](API-Overview).
+The complete schema served at `/graphql`, generated from `server/app/api/` (Strawberry). Field names are camelCase; the Python resolvers use snake_case. The source copy is [`docs/schema.graphql`](https://github.com/workvar/mayaai-server/blob/main/docs/schema.graphql). Operation-by-operation notes are on [GraphQL API](GraphQL-API); transport details on [API Overview](API-Overview).
 
 ## Custom scalars
 

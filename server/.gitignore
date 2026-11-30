@@ -45,3 +45,6 @@ voices/
 # Runtime data: knowledge DB, wake samples, trained models, settings
 data/
 admin-ui/node_modules/
+
+# Per-machine Claude Code settings
+.claude/

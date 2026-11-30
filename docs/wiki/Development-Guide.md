@@ -17,7 +17,20 @@ server/                 Server
 docs/                   Design notes, API reference, schema, this wiki's source (docs/wiki)
 ```
 
-The repository keeps three top-level folders: `client`, `server`, `docs`.
+The code lives in two repositories, cloned side by side:
+
+| Repository | Clone as | Contents |
+|------------|----------|----------|
+| [workvar/mayaai-server](https://github.com/workvar/mayaai-server) | `server/` | Server, admin console, personalization, `docs/` and this wiki's source |
+| [workvar/mayaai-client](https://github.com/workvar/mayaai-client) | `client/` | Device client, with a device-focused wiki |
+
+```bash
+mkdir smart-assistant && cd smart-assistant
+git clone https://github.com/workvar/mayaai-server.git server
+git clone https://github.com/workvar/mayaai-client.git client
+```
+
+[workvar/smart-assistant](https://github.com/workvar/smart-assistant) is an umbrella monorepo with both folders and the shared `docs/` at the top level. Paths in this wiki such as `server/app/...` and `client/...` match both layouts.
 
 ## Local setup
 

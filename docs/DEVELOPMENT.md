@@ -1,6 +1,6 @@
 # Smart Assistant: running and developing
 
-Smart Assistant has two parts joined by one WebSocket.
+Smart Assistant has two parts joined by one WebSocket, each in its own repository: [mayaai-server](https://github.com/workvar/mayaai-server) (cloned as `server/`) and [mayaai-client](https://github.com/workvar/mayaai-client) (cloned as `client/`).
 
 - **server/** runs on a Mac (testing) or a Windows PC (production). It does all
   the work: wake word, noise reduction, voice activity, end of speech,
@@ -9,7 +9,7 @@ Smart Assistant has two parts joined by one WebSocket.
 - **client/** runs on a Raspberry Pi 4. It streams the microphone, plays what it
   is told to play and drives the LEDs. Nothing else.
 
-Each part has its own README: [server](../server/README.md), [client](../client/README.md), [admin UI](../server/admin-ui/README.md), [personalization](../server/personalization/README.md). Read [ARCHITECTURE.md](ARCHITECTURE.md) for how it fits together and
+Each part has its own README: [server](https://github.com/workvar/mayaai-server/blob/main/README.md), [client](https://github.com/workvar/mayaai-client/blob/main/README.md), [admin UI](https://github.com/workvar/mayaai-server/blob/main/admin-ui/README.md), [personalization](https://github.com/workvar/mayaai-server/blob/main/personalization/README.md). Read [ARCHITECTURE.md](ARCHITECTURE.md) for how it fits together and
 [PROTOCOL.md](PROTOCOL.md) for the wire format. The full user and developer
 guide is the GitHub wiki, whose source is in [wiki/](wiki/Home.md); publish it
 with `bash docs/publish-wiki.sh`. The admin GraphQL API is in
@@ -48,7 +48,7 @@ nano config.ini                # set [SERVER] host to the server's IP
 
 Helpers: `./scripts/run.sh --list-devices`, `./scripts/run.sh --led-test`,
 `./scripts/run.sh --server ws://192.168.1.20:8000/ws/device`.
-Full Pi notes are in [client/INSTALL.md](../client/INSTALL.md).
+Full Pi notes are in [client/INSTALL.md](https://github.com/workvar/mayaai-client/blob/main/INSTALL.md).
 
 You can run the client on the Mac next to the server for testing; it uses the
 Mac's microphone and speaker.

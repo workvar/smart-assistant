@@ -3,7 +3,7 @@
 Three suites, all fast and runnable without audio hardware, models or a GPU.
 
 ```bash
-cd server && venv/bin/python -m pytest          # about 40 tests, under a minute
+cd server && venv/bin/python -m pytest          # about 55 tests, under a minute
 cd client && venv/bin/python -m pytest tests    # about 13 tests, under 1 s
 cd server/admin-ui && npm test                  # about 15 tests, a few seconds
 cd server/admin-ui && npm run typecheck
@@ -34,6 +34,8 @@ dev.wait_for("state", "speaking")
 ```
 
 `FakeDevice` in `conftest.py` speaks the device protocol, collects messages and reports `drained` after `play_end` like the Pi does.
+
+`test_client_e2e.py` needs the client repository at `../client` (or `SMART_ASSISTANT_CLIENT_DIR=/path/to/client`); without it the test is skipped.
 
 ## Client
 

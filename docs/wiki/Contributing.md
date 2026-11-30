@@ -4,6 +4,8 @@ Thanks for helping. This page is the checklist for any change, from a typo to a 
 
 ## Workflow
 
+Server, admin console and docs changes go to [mayaai-server](https://github.com/workvar/mayaai-server); device changes to [mayaai-client](https://github.com/workvar/mayaai-client). A protocol change needs a pull request in both.
+
 1. Create a branch from `main`: `git checkout -b fix/short-description`.
 2. Make the change, keeping modules small and single-purpose (see [Development Guide](Development-Guide#code-conventions)).
 3. Run the tests that cover what you touched (all three suites if unsure):

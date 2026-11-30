@@ -4,7 +4,7 @@ A self-hosted voice receptionist. A Raspberry Pi with a microphone, a speaker an
 
 Everything runs locally: speech recognition (faster-whisper), the language model (Ollama), speech synthesis (Kokoro and Piper) and the knowledge base (SQLite). No cloud account is needed.
 
-**Full documentation:** the [GitHub wiki](https://github.com/workvar/smart-assistant/wiki). Its source is in [`docs/wiki/`](docs/wiki/Home.md).
+**Full documentation:** the [mayaai-server wiki](https://github.com/workvar/mayaai-server/wiki). Its source is in [`docs/wiki/`](docs/wiki/Home.md).
 
 ```
  Raspberry Pi 4 (thin client)            Server (macOS / Windows / Linux)
@@ -19,6 +19,15 @@ Everything runs locally: speech recognition (faster-whisper), the language model
  │ Admin console (React)  │              └────────────────────────────────────────┘
  └────────────────────────┘
 ```
+
+## Repositories
+
+The two parts live in their own repositories. This umbrella repository (`workvar/smart-assistant`) keeps both side by side with the shared docs.
+
+| Repository | Contents | Wiki |
+|------------|----------|------|
+| [workvar/mayaai-server](https://github.com/workvar/mayaai-server) | Server, admin console, personalization, system docs | [Full system wiki](https://github.com/workvar/mayaai-server/wiki) |
+| [workvar/mayaai-client](https://github.com/workvar/mayaai-client) | Raspberry Pi device client | [Device wiki](https://github.com/workvar/mayaai-client/wiki) |
 
 ## Repository layout
 
@@ -42,13 +51,14 @@ Everything runs locally: speech recognition (faster-whisper), the language model
 | Device | Raspberry Pi 4 (2 GB), Raspberry Pi OS Bookworm, Python 3.9+ | USB speakerphone with echo cancellation, WS2812 LED strip |
 | Network | Same LAN, TCP 8000 open on the server, about 0.3 Mbit/s each way per device | Wired Ethernet, DHCP reservation for the server |
 
-Details: [System Requirements](https://github.com/workvar/smart-assistant/wiki/System-Requirements).
+Details: [System Requirements](https://github.com/workvar/mayaai-server/wiki/System-Requirements).
 
 ## Quick start (everything on one Mac)
 
 ```bash
-git clone https://github.com/workvar/smart-assistant.git
-cd smart-assistant
+mkdir smart-assistant && cd smart-assistant
+git clone https://github.com/workvar/mayaai-server.git server
+git clone https://github.com/workvar/mayaai-client.git client
 
 # 1. Server (installs packages, openWakeWord, Piper, voices, Ollama models, admin UI)
 cd server
@@ -64,7 +74,7 @@ cd smart-assistant/client
 Windows server: `powershell -ExecutionPolicy Bypass -File scripts\setup.ps1`, then `scripts\run.ps1`.
 Raspberry Pi device: `./scripts/setup-pi.sh`, then set `[SERVER] host` in `client/config.ini`.
 
-> **First run:** no trained wake model ships with the repository. Until you train one on the **Wake word** page of the admin console, either activate the built-in `hey_jarvis` model there and say "Hey Jarvis", or use **Knowledge, Try a question** to test answers by typing. See [Wake Word Training](https://github.com/workvar/smart-assistant/wiki/Wake-Word-Training).
+> **First run:** no trained wake model ships with the repository. Until you train one on the **Wake word** page of the admin console, either activate the built-in `hey_jarvis` model there and say "Hey Jarvis", or use **Knowledge, Try a question** to test answers by typing. See [Wake Word Training](https://github.com/workvar/mayaai-server/wiki/Wake-Word-Training).
 
 ## Running the tests
 
@@ -80,22 +90,24 @@ No microphone, GPU or models are needed; the server tests use deterministic fake
 
 | Topic | Where |
 |-------|-------|
-| Install the server | [macOS](https://github.com/workvar/smart-assistant/wiki/Server-Installation-macOS), [Windows](https://github.com/workvar/smart-assistant/wiki/Server-Installation-Windows) |
-| Install a device | [Raspberry Pi](https://github.com/workvar/smart-assistant/wiki/Device-Installation-Raspberry-Pi), [Hardware Guide](https://github.com/workvar/smart-assistant/wiki/Hardware-Guide) |
-| Run it in production | [Deployment and Operations](https://github.com/workvar/smart-assistant/wiki/Deployment-and-Operations) |
-| How it works | [Architecture](https://github.com/workvar/smart-assistant/wiki/Architecture), [Audio Pipeline](https://github.com/workvar/smart-assistant/wiki/Audio-Pipeline), [Wake Word Detection](https://github.com/workvar/smart-assistant/wiki/Wake-Word-Detection), [Interruptions](https://github.com/workvar/smart-assistant/wiki/Interruptions) |
-| APIs | [API Overview](https://github.com/workvar/smart-assistant/wiki/API-Overview), [GraphQL API](https://github.com/workvar/smart-assistant/wiki/GraphQL-API), [GraphQL Schema](https://github.com/workvar/smart-assistant/wiki/GraphQL-Schema), [Device Protocol](https://github.com/workvar/smart-assistant/wiki/Device-Protocol), [Events Reference](https://github.com/workvar/smart-assistant/wiki/Events-Reference) |
-| Change or fix the code | [Development Guide](https://github.com/workvar/smart-assistant/wiki/Development-Guide), [Server Code Reference](https://github.com/workvar/smart-assistant/wiki/Server-Code-Reference), [Client Code Reference](https://github.com/workvar/smart-assistant/wiki/Client-Code-Reference), [Admin UI Development](https://github.com/workvar/smart-assistant/wiki/Admin-UI-Development), [Testing](https://github.com/workvar/smart-assistant/wiki/Testing), [Contributing](https://github.com/workvar/smart-assistant/wiki/Contributing) |
-| Something is wrong | [Troubleshooting](https://github.com/workvar/smart-assistant/wiki/Troubleshooting), [FAQ](https://github.com/workvar/smart-assistant/wiki/FAQ) |
+| Install the server | [macOS](https://github.com/workvar/mayaai-server/wiki/Server-Installation-macOS), [Windows](https://github.com/workvar/mayaai-server/wiki/Server-Installation-Windows) |
+| Install a device | [Raspberry Pi](https://github.com/workvar/mayaai-server/wiki/Device-Installation-Raspberry-Pi), [Hardware Guide](https://github.com/workvar/mayaai-server/wiki/Hardware-Guide) |
+| Run it in production | [Deployment and Operations](https://github.com/workvar/mayaai-server/wiki/Deployment-and-Operations) |
+| How it works | [Architecture](https://github.com/workvar/mayaai-server/wiki/Architecture), [Audio Pipeline](https://github.com/workvar/mayaai-server/wiki/Audio-Pipeline), [Wake Word Detection](https://github.com/workvar/mayaai-server/wiki/Wake-Word-Detection), [Interruptions](https://github.com/workvar/mayaai-server/wiki/Interruptions) |
+| APIs | [API Overview](https://github.com/workvar/mayaai-server/wiki/API-Overview), [GraphQL API](https://github.com/workvar/mayaai-server/wiki/GraphQL-API), [GraphQL Schema](https://github.com/workvar/mayaai-server/wiki/GraphQL-Schema), [Device Protocol](https://github.com/workvar/mayaai-server/wiki/Device-Protocol), [Events Reference](https://github.com/workvar/mayaai-server/wiki/Events-Reference) |
+| Change or fix the code | [Development Guide](https://github.com/workvar/mayaai-server/wiki/Development-Guide), [Server Code Reference](https://github.com/workvar/mayaai-server/wiki/Server-Code-Reference), [Client Code Reference](https://github.com/workvar/mayaai-server/wiki/Client-Code-Reference), [Admin UI Development](https://github.com/workvar/mayaai-server/wiki/Admin-UI-Development), [Testing](https://github.com/workvar/mayaai-server/wiki/Testing), [Contributing](https://github.com/workvar/mayaai-server/wiki/Contributing) |
+| Something is wrong | [Troubleshooting](https://github.com/workvar/mayaai-server/wiki/Troubleshooting), [FAQ](https://github.com/workvar/mayaai-server/wiki/FAQ) |
 
 ## Security note
 
-The admin console, the GraphQL API and the device socket have **no authentication** and CORS allows any origin. Run Smart Assistant on a trusted LAN only and never expose port 8000 to the internet. See [Deployment and Operations](https://github.com/workvar/smart-assistant/wiki/Deployment-and-Operations#security).
+The admin console, the GraphQL API and the device socket have **no authentication** and CORS allows any origin. Run Smart Assistant on a trusted LAN only and never expose port 8000 to the internet. See [Deployment and Operations](https://github.com/workvar/mayaai-server/wiki/Deployment-and-Operations#security).
 
 ## Publishing the wiki
 
-The wiki is a separate git repository. After creating the first wiki page once on GitHub (Wiki tab, "Create the first page", save), run from a machine that can push to the repository:
+Each wiki is a separate git repository. Create the first page once on GitHub (Wiki tab, "Create the first page", save), then run from a machine that can push:
 
 ```bash
-bash docs/publish-wiki.sh
+bash docs/publish-wiki.sh https://github.com/workvar/mayaai-server.wiki.git   # from this repo
+cd server && bash docs/publish-wiki.sh                                         # or from a mayaai-server clone
+cd client && bash docs/publish-wiki.sh                                         # device wiki, from a mayaai-client clone
 ```

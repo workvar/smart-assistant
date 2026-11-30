@@ -12,9 +12,12 @@ This runs the whole system on one Mac: the server, and the device client using t
 
 ## 1. Get the code
 
+The server and the device client are separate repositories. Clone them side by side as `server/` and `client/`; every path in this wiki assumes that layout, and the server's end-to-end test finds the client there.
+
 ```bash
-git clone https://github.com/workvar/smart-assistant.git smart-assistant
-cd smart-assistant
+mkdir smart-assistant && cd smart-assistant
+git clone https://github.com/workvar/mayaai-server.git server
+git clone https://github.com/workvar/mayaai-client.git client
 ```
 
 ## 2. Install and start the server

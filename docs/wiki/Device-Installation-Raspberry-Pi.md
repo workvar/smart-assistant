@@ -21,10 +21,10 @@ sudo apt install -y git
 
 ## 2. Install the client
 
-Only the `client/` folder is needed on the Pi.
+Only the client repository is needed on the Pi.
 
 ```bash
-git clone https://github.com/workvar/smart-assistant.git ~/smart-assistant
+git clone https://github.com/workvar/mayaai-client.git ~/smart-assistant/client
 cd ~/smart-assistant/client
 ./scripts/setup-pi.sh
 ```
@@ -82,7 +82,7 @@ It cycles through every state colour for 2.5 seconds each. Wiring is in the [Har
 | Restart | `sudo systemctl restart smart-assistant-client` |
 | Stop | `sudo systemctl stop smart-assistant-client` |
 | Run by hand | `./scripts/run.sh` (stop the service first) |
-| Update | `cd ~/smart-assistant && git pull && cd client && ./scripts/install.sh && sudo systemctl restart smart-assistant-client` |
+| Update | `cd ~/smart-assistant/client && git pull && ./scripts/install.sh && sudo systemctl restart smart-assistant-client` |
 
 ## What the device does on its own
 

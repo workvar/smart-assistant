@@ -1,10 +1,10 @@
-# Smart Assistant device client
+# Smart Assistant device client (mayaai-client)
 
 The desk device. It is deliberately thin: it streams the microphone to the server, plays the audio the server sends, plays short local earcons and shows the assistant's state on an LED strip. No speech models, wake word or voice detection run here, so a Raspberry Pi 4 stays cool and responsive.
 
 It also runs on macOS or desktop Linux with the built-in mic and speaker, which is the easiest way to develop against the server.
 
-Full guide: [Device Installation: Raspberry Pi](https://github.com/workvar/smart-assistant/wiki/Device-Installation-Raspberry-Pi). Hardware: [Hardware Guide](https://github.com/workvar/smart-assistant/wiki/Hardware-Guide). Code: [Client Code Reference](https://github.com/workvar/smart-assistant/wiki/Client-Code-Reference).
+Full guide: [Device Installation: Raspberry Pi](https://github.com/workvar/mayaai-client/wiki/Device-Installation-Raspberry-Pi). Hardware: [Hardware Guide](https://github.com/workvar/mayaai-client/wiki/Hardware-Guide). Code: [Client Code Reference](https://github.com/workvar/mayaai-client/wiki/Client-Code-Reference).
 
 ## System requirements
 
@@ -18,14 +18,14 @@ Full guide: [Device Installation: Raspberry Pi](https://github.com/workvar/smart
 | LEDs (optional) | WS2812 / NeoPixel strip on SPI: Data In to GPIO 10 (pin 19), 5 V to pin 2 or 4, GND to pin 6 |
 | Network | Reaches the server on TCP 8000; about 0.3 Mbit/s each way; wired or 5 GHz Wi-Fi |
 
-Only the `client/` folder is needed on the device.
+This repository is all the device needs. The server is [workvar/mayaai-server](https://github.com/workvar/mayaai-server); the full system wiki is the [mayaai-server wiki](https://github.com/workvar/mayaai-server/wiki).
 
 ## Install
 
 Raspberry Pi, one shot (packages, venv, SPI for LEDs, systemd service):
 
 ```bash
-git clone https://github.com/workvar/smart-assistant.git ~/smart-assistant
+git clone https://github.com/workvar/mayaai-client.git ~/smart-assistant/client
 cd ~/smart-assistant/client
 ./scripts/setup-pi.sh                 # flags: --yes, --skip-leds, --skip-autostart
 nano config.ini                       # [SERVER] host = the server's LAN IP
@@ -81,7 +81,7 @@ On macOS, grant your terminal microphone access the first time.
 | `led` | Temporary LED flash (training feedback) |
 | `ping` | Replies `pong`; also sends `stats` (CPU temperature, xruns, volume) every 30 s |
 
-If it hears nothing for 15 s or the socket closes, it shows solid red and reconnects with backoff from 0.5 s to 10 s. The full wire format is in [Device Protocol](https://github.com/workvar/smart-assistant/wiki/Device-Protocol).
+If it hears nothing for 15 s or the socket closes, it shows solid red and reconnects with backoff from 0.5 s to 10 s. The full wire format is in [Device Protocol](https://github.com/workvar/mayaai-client/wiki/Device-Protocol).
 
 ## Code layout
 
@@ -117,4 +117,4 @@ venv/bin/python -m pytest tests
 | Choppy audio, "frames lost" | Use Ethernet or 5 GHz Wi-Fi |
 | The assistant interrupts itself | Lower the speaker volume, separate mic and speaker, raise "Louder than echo by" in Settings |
 
-More: [INSTALL.md](INSTALL.md), [Troubleshooting](https://github.com/workvar/smart-assistant/wiki/Troubleshooting).
+Device wiki: [mayaai-client wiki](https://github.com/workvar/mayaai-client/wiki), published from `docs/wiki/` with `bash docs/publish-wiki.sh`. More: [INSTALL.md](INSTALL.md), [Troubleshooting](https://github.com/workvar/mayaai-server/wiki/Troubleshooting).

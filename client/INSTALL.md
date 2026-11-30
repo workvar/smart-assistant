@@ -17,7 +17,7 @@ here, so a Pi 4 stays cool and responsive.
 ## Install
 
 ```bash
-git clone <your repo> ~/smart-assistant
+git clone https://github.com/workvar/mayaai-client.git ~/smart-assistant/client
 cd ~/smart-assistant/client
 ./scripts/setup-pi.sh            # installs, sets up SPI for LEDs, starts on boot
 nano config.ini                  # [SERVER] host = the server's LAN IP
@@ -25,7 +25,7 @@ sudo systemctl restart smart-assistant-client
 journalctl -u smart-assistant-client -f     # watch the logs
 ```
 
-Only the `client/` folder is needed on the Pi.
+Only this repository (mayaai-client) is needed on the Pi.
 
 ## Check the audio
 
