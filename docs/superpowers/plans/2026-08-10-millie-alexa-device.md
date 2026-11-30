@@ -91,7 +91,7 @@ def test_system_rules_say_millie_and_max_words():
     assert "Millie" in rules
     assert "Maya Devi University" in rules
     assert "40" in rules
-    assert "Maya," not in rules  # persona must not be Maya
+    assert "The assistant," not in rules  # persona must not be the assistant
 ```
 
 - [ ] **Step 2: Run test — expect fail**
@@ -169,7 +169,7 @@ Write default `server/settings.json` via `save_settings(Settings())`.
 
 - Replace hardcoded `SYSTEM_RULES` with rules from `build_system_rules(load_settings())` refreshed when settings change (module-level `current_settings` + `refresh_rules()`).
 - In `run_llm` / `run_llm_stream`, use `llm_options(current_settings)` instead of fixed options.
-- Rename logger / startup banner strings Maya → Millie where user-facing.
+- Rename logger / startup banner strings the assistant → Millie where user-facing.
 
 - [ ] **Step 5: Re-run tests**
 
@@ -480,7 +480,7 @@ def test_silence_never_fires(detector_with_stub):
 
 - [ ] **Step 2: Implement gate + presets; tests pass**
 
-- [ ] **Step 3: Config — point model at `./hello_maya.onnx` temporarily with log deprecation if path contains `maya` and `hello_millie.onnx` missing; prefer `./hello_millie.onnx` when present; remove `hello_john` from active `model=` line**
+- [ ] **Step 3: Config — point model at `./hello_smart_assistant.onnx` temporarily with log deprecation if path contains `maya` and `hello_millie.onnx` missing; prefer `./hello_millie.onnx` when present; remove `hello_john` from active `model=` line**
 
 - [ ] **Step 4: Commit (pi repo)**
 
@@ -597,11 +597,11 @@ EOF
 - Create: `raspberry-pi/wake_word_samples/hello_millie/positive/.gitkeep`
 - Create: `raspberry-pi/wake_word_samples/hello_millie/negative/.gitkeep`
 - Modify: `raspberry-pi/train_wake_word.py` defaults (`--phrase "Hello Millie"`, `--output hello_millie.onnx`)
-- Modify: `raspberry-pi/run.md` / `INSTALL.md` mentions of Maya wake → Millie
+- Modify: `raspberry-pi/run.md` / `INSTALL.md` mentions of the assistant wake → Millie
 
 **WAKE_WORD.md must include:**
 - Record ≥50 positive “Hello Millie” clips (1–2m, varied speakers/noise)
-- ≥200 negatives (silence, fan, other phrases, “hello”, “Maya”)
+- ≥200 negatives (silence, fan, other phrases, “hello”, “the assistant”)
 - Train command:
 ```bash
 python train_wake_word.py --phrase "Hello Millie" --output hello_millie.onnx
@@ -644,7 +644,7 @@ cd ../raspberry-pi && ./venv/bin/pytest -q
 
 Checklist from spec:
 - Empty room does not wake
-- Hello Millie wakes (or interim Maya model with gates)
+- Hello Millie wakes (or interim the assistant model with gates)
 - Follow-up speech within 6s works without wake
 - Wake during speech stops TTS
 - `/admin` save/restore/test-ask/personality

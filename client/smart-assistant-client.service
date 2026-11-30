@@ -1,0 +1,24 @@
+# systemd unit. scripts/setup-pi.sh installs it with the right user and paths.
+# Manual install:
+#   sudo cp smart-assistant-client.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now smart-assistant-client
+
+[Unit]
+Description=Smart Assistant device client
+After=network-online.target sound.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/home/pi/smart-assistant/client
+ExecStart=/home/pi/smart-assistant/client/venv/bin/python -m smart_assistant_client --config config.ini
+Restart=always
+RestartSec=3
+SupplementaryGroups=audio spi gpio
+Nice=-5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start the Maya server.
+# Start the Smart Assistant server.
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -13,4 +13,4 @@ fi
 
 # shellcheck disable=SC1091
 source venv/bin/activate
-exec python server.py "$@"
+exec python -m app "$@"

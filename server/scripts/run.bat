@@ -1,10 +1,10 @@
 @echo off
 REM ============================================================
-REM Maya AI Receptionist -- Server Launcher (Windows)
+REM Smart Assistant -- Server Launcher (Windows)
 REM ============================================================
 REM Usage:
 REM   scripts\run.bat                 -- start the FastAPI server
-REM   scripts\run.bat --reload        -- (dev) reload on file change
+REM   scripts\run.bat --config other.ini  -- use another config file
 REM ============================================================
 setlocal
 set SCRIPT_DIR=%~dp0
@@ -21,6 +21,6 @@ if not exist "%VENV%\Scripts\activate.bat" (
 )
 
 call "%VENV%\Scripts\activate.bat"
-python server.py %*
+python -m app %*
 popd
 endlocal

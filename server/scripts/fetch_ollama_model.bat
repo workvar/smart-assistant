@@ -1,6 +1,6 @@
 @echo off
 REM ============================================================
-REM  Maya AI Receptionist - fetch Ollama models (Windows)
+REM  Smart Assistant - fetch Ollama models (Windows)
 REM ============================================================
 REM  Pulls the chat + embedding models named in config.ini so the
 REM  server has everything it needs before first launch. Safe to
@@ -31,7 +31,7 @@ for /f "delims=" %%E in ('python -c "import configparser;c=configparser.ConfigPa
 if not defined EMBED_MODEL set "EMBED_MODEL=%DEFAULT_EMBED%"
 
 echo ============================================
-echo   Maya AI - Ollama model fetch
+echo   Smart Assistant - Ollama model fetch
 echo   chat model : %MODEL%
 echo   embed model: %EMBED_MODEL%
 echo ============================================

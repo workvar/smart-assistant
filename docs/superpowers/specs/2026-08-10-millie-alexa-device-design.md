@@ -6,7 +6,7 @@
 
 ## Goal
 
-Turn the Maya receptionist stack into **Millie**: an Alexa-like campus device with accurate wake-word behavior, short friendly spoken answers, barge-in + follow-up, LED state feedback, a local browser admin for university knowledge/personality, and a **server-orchestrated** interaction loop. Strip unused DJ/easter-egg/batch paths.
+Turn the the assistant receptionist stack into **Millie**: an Alexa-like campus device with accurate wake-word behavior, short friendly spoken answers, barge-in + follow-up, LED state feedback, a local browser admin for university knowledge/personality, and a **server-orchestrated** interaction loop. Strip unused DJ/easter-egg/batch paths.
 
 ## Decisions (locked)
 
@@ -114,14 +114,14 @@ Evolve today’s `/ws/converse` into this persistent device channel (or replace 
 2. Stricter N-of-M voting: default `trigger_frames=3`, `trigger_window=8` (config)  
 3. Short mute after unsustained score spikes  
 4. Config presets: `sensitive` / `balanced` / `strict`  
-5. `hello_maya.onnx` temporary only; log deprecation until `hello_millie.onnx` is present  
+5. `hello_smart_assistant.onnx` temporary only; log deprecation until `hello_millie.onnx` is present  
 
 ### Training pipeline
 
 - Dirs: `raspberry-pi/wake_word_samples/hello_millie/{positive,negative}/`
 - Primary phrase: **“Hello Millie”** (Milli/Mili via generalization; second ONNX only if needed)
 - Doc: `raspberry-pi/WAKE_WORD.md` — sample counts, distance, noise, train command, config swap
-- Default `train_wake_word.py` / config toward Millie; remove John/Maya from **active** config
+- Default `train_wake_word.py` / config toward Millie; remove John/the assistant from **active** config
 
 ### Success criteria
 

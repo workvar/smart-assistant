@@ -1,107 +1,125 @@
-# Maya AI: running and developing
+# Smart Assistant: running and developing
 
-Maya has two parts that talk over a WebSocket.
+Smart Assistant has two parts joined by one WebSocket.
 
-- **server/** runs on a laptop or PC. It does speech-to-text (Whisper), the LLM (Ollama), text-to-speech (Kokoro and Piper) and knowledge lookup (RAG).
-- **client/** runs on a Raspberry Pi with a mic and speaker. It does wake-word detection, recording, playback and LED feedback.
+- **server/** runs on a Mac (testing) or a Windows PC (production). It does all
+  the work: wake word, noise reduction, voice activity, end of speech,
+  interruptions, speech recognition (Whisper), the LLM (Ollama), speech
+  synthesis (Kokoro and Piper), knowledge search, and the admin UI.
+- **client/** runs on a Raspberry Pi 4. It streams the microphone, plays what it
+  is told to play and drives the LEDs. Nothing else.
 
-Start the server first, then the client.
-
-## Repository layout
-
-| Path | Contents |
-|------|----------|
-| `server/server.py`, `server/streaming.py` | HTTP endpoints and the `/ws/converse` stream |
-| `server/asr.py`, `tts.py`, `streaming_tts.py`, `kokoro_engine.py` | Speech in and out |
-| `server/context_index.py` | In-memory vector index for the knowledge text |
-| `server/personalization/` | Shared package and `profiles/` (name, wake phrases, quick replies, prompt rules) |
-| `server/scripts/` | `setup`, `run`, `fetch_ollama_model` launchers |
-| `client/client.py`, `streaming_pipeline.py` | Main loop and server connection |
-| `client/wake_word.py`, `interrupt.py` | Wake-word detection and barge-in |
-| `client/led_controller.py`, `phrase_cache.py` | LEDs and pre-rendered phrases |
-| `client/scripts/` | Install, run, LED, voice and training launchers |
-| `docs/superpowers/` | Millie design spec and implementation plan |
+Each part has its own README: [server](../server/README.md), [client](../client/README.md), [admin UI](../server/admin-ui/README.md), [personalization](../server/personalization/README.md). Read [ARCHITECTURE.md](ARCHITECTURE.md) for how it fits together and
+[PROTOCOL.md](PROTOCOL.md) for the wire format. The full user and developer
+guide is the GitHub wiki, whose source is in [wiki/](wiki/Home.md); publish it
+with `bash docs/publish-wiki.sh`. The admin GraphQL API is in
+[API.md](API.md) and the wake word guide in [WAKE_WORD.md](WAKE_WORD.md).
 
 ## Run the server
 
 ```bash
 cd server
-bash scripts/setup.sh        # venv, deps, Piper, voices (~400 MB), Ollama pull
-# edit config.ini
-./scripts/run.sh
+bash scripts/setup.sh          # Windows: powershell -File scripts\setup.ps1
+# edit config.ini (created from config.ini.example)
+./scripts/run.sh               # Windows: scripts\run.ps1
 ```
 
-- Ollama must be installed and running. Defaults: chat model `gemma3:4b`, embeddings `nomic-embed-text`. `bash scripts/fetch_ollama_model.sh` pulls both.
-- `setup.sh` flags: `--skip-venv`, `--skip-piper`, `--skip-voices`, `--skip-ollama`.
-- Default port is 8000 (`[SERVER]` in `config.ini`).
+Then open `http://<server-ip>:8000/admin/`.
 
-Endpoints:
+- Ollama must be running. `bash scripts/fetch_ollama_model.sh` pulls the chat
+  model (`gemma3:4b`) and the embedding model (`nomic-embed-text`).
+- Setup installs Python packages, openWakeWord and its models, Piper, the voices
+  (about 400 MB) and builds the admin UI (needs Node 18 or newer). Flags:
+  `--skip-venv`, `--skip-piper`, `--skip-voices`, `--skip-ollama`.
+- The server starts accepting connections immediately and loads Whisper and the
+  voices in the background; the admin UI shows when each is ready.
+- On the Windows production server with an NVIDIA GPU, set `[WHISPER] device = cuda`
+  and `compute_type = float16` for much faster recognition.
 
-| Endpoint | Purpose |
-|----------|---------|
-| `GET /health` | Liveness check |
-| `GET /context` | Show the loaded knowledge context |
-| `POST /reload` | Re-read the knowledge text without restarting |
-| `POST /query` | Text in, text out (fallback) |
-| `POST /ask_audio` | WAV upload, transcript and reply WAV (batch) |
-| `POST /tts` | Text to speech |
-| `WS /ws/converse` | Live full-duplex conversation (preferred) |
-
-## Run the client
+## Run the device client
 
 ```bash
 cd client
-./scripts/install.sh         # on a Pi, prefer: scripts/setup-pi.sh --skip-autostart
-cp config.example.ini config.ini
-# set [SERVER] host to the server's IP
+./scripts/setup-pi.sh          # on the Pi: install, LEDs, start on boot
+# or just ./scripts/install.sh, then:
+nano config.ini                # set [SERVER] host to the server's IP
 ./scripts/run.sh
 ```
 
-Helpers (run from `client/`):
+Helpers: `./scripts/run.sh --list-devices`, `./scripts/run.sh --led-test`,
+`./scripts/run.sh --server ws://192.168.1.20:8000/ws/device`.
+Full Pi notes are in [client/INSTALL.md](../client/INSTALL.md).
 
-- `venv/bin/python client.py --list-devices` lists audio devices for `device_index`.
-- `venv/bin/python client.py --test-tts` tests speech output.
-- `scripts/prerender_voices.sh` caches fixed phrases (add `--force`, `--clean` or `--list`).
-- `scripts/RGBtest.sh` checks LED wiring.
-- `scripts/setup_leds.sh` enables SPI and installs LED libraries.
+You can run the client on the Mac next to the server for testing; it uses the
+Mac's microphone and speaker.
 
-Full Pi setup is in `client/INSTALL.md`.
+## Repository layout
+
+| Path | Contents |
+|------|----------|
+| `server/app/main.py` | App factory, startup, admin UI hosting |
+| `server/app/device/` | `/ws/device` endpoint, per-device state machine, turn runner, endpointing, barge-in |
+| `server/app/audio/` | Ring buffer, high-pass filter, noise reduction, Silero VAD, levels |
+| `server/app/wake/` | openWakeWord detector, speech verification, phrase matching, model registry |
+| `server/app/speech/` | Whisper ASR, Kokoro/Piper TTS, sentence splitting, echo guard |
+| `server/app/dialog/` | Ollama client, prompts, memory, interruption classifier |
+| `server/app/knowledge/` | SQLite documents, PDF/text extraction, chunking, hybrid search |
+| `server/app/training/` | Sample store, quality checks, synthesis, augmentation, trainer, jobs |
+| `server/app/api/` | GraphQL schema (queries, mutations, subscriptions) |
+| `server/admin-ui/` | React + TypeScript admin UI (Vite) |
+| `server/personalization/` | Profiles: name, wake phrases, prompt rules, quick replies |
+| `client/smart_assistant_client/` | Thin device: audio I/O, mixer, link, LEDs, earcons |
+| `server/data/` | Runtime data (gitignored): `knowledge.db`, `wake_samples/`, `wake_models/`, `settings.json` |
 
 ## Personalization
 
-Name, wake phrases, quick replies and prompt rules come from a TOML profile in `server/personalization/profiles/`. Pick one with `PERSONA_PROFILE` (default `maya-devi-university`).
+Name, wake phrases, quick replies and prompt rules come from a TOML profile in
+`server/personalization/profiles/`. Choose one with `PERSONA_PROFILE`
+(default `maya-devi-university`). The profile's knowledge file is imported into
+the knowledge base the first time the server starts with an empty database;
+after that, manage knowledge in the admin UI.
+
+## Admin UI development
 
 ```bash
-cd server
-PYTHONPATH=personalization/src venv/bin/python -m personalization list
-PYTHONPATH=personalization/src venv/bin/python -m personalization validate [profile]
-PYTHONPATH=personalization/src venv/bin/python -m personalization show [profile]
-PYTHONPATH=personalization/src venv/bin/python -m personalization new my-shop --assistant Sam --org "Sam's Shop"
+cd server/admin-ui
+npm install
+npm run dev        # http://localhost:5173/admin/ proxied to the server on :8000
+npm test           # Vitest + Testing Library
+npm run build      # production build served by the server at /admin/
 ```
 
-The server and client both import the package through their own `persona.py`. The client reads it from `server/personalization/src`, so the Pi needs the whole repository.
-
-## Common tasks
-
-- **Change what Maya knows:** edit the profile's knowledge text, then `curl -X POST localhost:8000/reload`.
-- **Wake word:** phrases and the model file name come from the profile (`[wake]` in `profile.toml`). `[WAKE_WORD] model = auto` in `client/config.ini` loads that file from `client/`. Train it with `client/scripts/train_wake_word.sh`, which uses the profile's phrases and writes the profile's `model_file`. Add extra models after `auto`, e.g. `model = auto, ./hello_john.onnx`. Sample folders are gitignored.
-- **Change phrases the Pi says:** edit `client/phrases.py` (or the profile), then re-run `prerender_voices.sh`.
+Set `SMART_ASSISTANT_SERVER=http://192.168.1.20:8000 npm run dev` to proxy to another machine.
+Browsers only allow microphone recording on `https` or `localhost`, so in-browser
+sample recording works on the server machine itself; elsewhere, record on the
+device or upload files.
 
 ## Tests
 
 ```bash
-cd client
-pip install pytest
-python -m pytest -q tests
+cd server && venv/bin/python -m pytest       # server, incl. a real device client end to end
+cd client && venv/bin/python -m pytest tests # device client
+cd server/admin-ui && npm test               # admin UI
 ```
 
-Tests stub the profile loader, so they need no TOML files or audio hardware.
+The server tests use deterministic fakes for Whisper, the voices and Ollama, and
+script whole conversations as audio: wake word, follow-ups, stop commands,
+barge-in while speaking and adding words while the assistant thinks. One test drives the
+real `client/smart_assistant_client` against a live server. `tests/test_training.py`
+trains a real (small) wake model through openWakeWord's feature extractor.
+
+## Common tasks
+
+- **Change what the assistant knows:** Knowledge page; upload files, write notes, try a question.
+- **Wake word too sensitive or too deaf:** Settings, Wake word group. Better:
+  record more samples and retrain (see [WAKE_WORD.md](WAKE_WORD.md)).
+- **Import old recordings:** `venv/bin/python -m app.tools.import_samples <folder of WAV files> --kind positive`.
+- **Answers too long:** Settings, Answers, Max words.
 
 ## Git hygiene
 
-Ignored on purpose: `venv/`, `voices/`, `voice_cache/`, `wake_word_samples*/`, `models/`, `*.bin`, `*.so`, `*.dylib`, `config.ini`. Do not force-add them. A committed `venv/` once made the history 156 MB.
+Ignored on purpose: `venv/`, `voices/`, `server/data/`, `wake_word_samples*/`,
+`node_modules/`, `dist/`, `*.bin`, `config.ini`. Do not force-add them.
 
-## Known issues
-
-- Test coverage is minimal: only the client wake-model resolver has tests so far.
-- Next planned work is the Millie device plan in `docs/superpowers/plans/`.
+The old Millie plan in `docs/superpowers/` is kept for history; this v2
+architecture supersedes it.

@@ -1,5 +1,5 @@
 ﻿# ============================================================
-# Maya AI Receptionist -- Server Launcher (PowerShell)
+# Smart Assistant -- Server Launcher (PowerShell)
 # ============================================================
 # Usage:  .\scripts\run.ps1
 # ============================================================
@@ -13,4 +13,4 @@ if (-not (Test-Path .\venv\Scripts\Activate.ps1)) {
 }
 
 . .\venv\Scripts\Activate.ps1
-python server.py @args
+python -m app @args

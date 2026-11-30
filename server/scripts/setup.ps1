@@ -1,5 +1,5 @@
 ﻿# ============================================================
-# Maya AI Receptionist - one-shot server setup (Windows)
+# Smart Assistant - one-shot server setup (Windows)
 # ============================================================
 # Run from PowerShell:
 #   Set-ExecutionPolicy -Scope Process Bypass
@@ -29,7 +29,7 @@ function Section([string]$msg) {
 }
 
 Write-Host "============================================"
-Write-Host "  Maya AI Receptionist - Server Setup"
+Write-Host "  Smart Assistant - Server Setup"
 Write-Host "  $(Get-Date)  |  Windows"
 Write-Host "============================================"
 
@@ -53,6 +53,8 @@ if (-not $SkipVenv) {
     . .\venv\Scripts\Activate.ps1
     python -m pip install --upgrade pip wheel setuptools
     pip install -r requirements.txt
+    pip install --no-deps "openwakeword==0.6.0"
+    python -c "import openwakeword.utils as u; u.download_models()"
 } else {
     Section "[1/4] Python venv - SKIPPED"
 }
@@ -163,7 +165,7 @@ if (-not $SkipOllama) {
         }
     }
 
-    # Read the RAG embed model from config.ini too — falls back to
+    # Read the RAG embed model from config.ini too, falls back to
     # `nomic-embed-text` which the context_index.py default expects.
     $EmbedModel = 'nomic-embed-text'
     if (Test-Path config.ini) {
@@ -206,9 +208,22 @@ Write-Host "  Setup complete."
 Write-Host ""
 Write-Host "  Next steps:"
 Write-Host "    1. Edit config.ini       (Ollama host/port/model, voice paths)"
-Write-Host "    2. Edit college_context.txt with your college info"
+Write-Host "    2. Add knowledge and train the wake word at http://localhost:8000/admin/"
 Write-Host "    3. Start the server:"
 Write-Host "         .\scripts\run.ps1"
 Write-Host ""
 Write-Host "  Health check: http://localhost:8000/health"
 Write-Host "============================================"
+
+Write-Host "`n=== Admin UI ==="
+if (Get-Command npm -ErrorAction SilentlyContinue) {
+    Push-Location admin-ui
+    npm install --no-audit --no-fund
+    npm run build
+    Pop-Location
+} else {
+    Write-Warning "Node.js/npm not found. Install Node 18+ then run: cd admin-ui; npm install; npm run build"
+}
+if (-not (Test-Path config.ini)) { Copy-Item config.ini.example config.ini }
+Write-Host "Done. Start with scripts\run.ps1, then open http://localhost:8000/admin/"
+

@@ -1,26 +1,7 @@
 #!/bin/bash
-# ============================================================
-# Maya AI Receptionist — Launch Script (Linux & macOS)
-# ============================================================
-# Usage:
-#   ./run.sh                    # start Maya normally
-#   ./run.sh --list-devices     # show available microphones
-#   ./run.sh --test-tts         # verify text-to-speech
-#   ./run.sh --config my.ini    # use a custom config file
-# ============================================================
-
+# Start the device client.  Extra flags: --list-devices, --led-test, --server URL
 set -e
-
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-VENV="$PROJECT_DIR/venv"
-
-if [ ! -d "$VENV" ]; then
-    echo "Virtual environment not found at $VENV."
-    echo "Run scripts/install.sh first:  chmod +x scripts/install.sh && ./scripts/install.sh"
-    exit 1
-fi
-
-source "$VENV/bin/activate"
+PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$PROJECT_DIR"
-exec python client.py "$@"
+[ -d venv ] || { echo "Run ./scripts/install.sh first."; exit 1; }
+exec venv/bin/python -m smart_assistant_client --config config.ini "$@"

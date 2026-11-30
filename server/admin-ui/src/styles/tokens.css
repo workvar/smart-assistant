@@ -1,0 +1,46 @@
+:root {
+  --ink: #1c2433;
+  --slate: #5b6578;
+  --mist: #eef1f6;
+  --surface: #ffffff;
+  --line: #d9dee7;
+  --focus: #2f5bff;
+
+  /* Device states, matched to the Pi's LED colours. */
+  --st-idle: #9aa3b5;
+  --st-offline: #d63b3b;
+  --st-waking: #6c8cff;
+  --st-listening: #2f5bff;
+  --st-thinking: #7a3cff;
+  --st-speaking: #00a6d6;
+  --st-follow_up: #6c8cff;
+  --st-training: #e08a00;
+  --st-error: #d63b3b;
+
+  --ok: #1e9e62;
+  --bad: #d63b3b;
+  --warn: #b87300;
+
+  --font: "Instrument Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --step--1: 0.8125rem;
+  --step-0: 0.9375rem;
+  --step-1: 1.125rem;
+  --step-2: 1.5rem;
+  --step-3: 2.25rem;
+  --radius-sm: 6px;
+  --radius-lg: 14px;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ink: #e6eaf2;
+    --slate: #9aa4b6;
+    --mist: #121722;
+    --surface: #1a2130;
+    --line: #2b3446;
+    --focus: #7d97ff;
+    --st-idle: #5c667a;
+    color-scheme: dark;
+  }
+}

@@ -1,0 +1,50 @@
+/* The live view: the state orb is the one expressive element in the app. */
+.live-top { display: grid; grid-template-columns: 280px 1fr; gap: 36px; align-items: center; margin-bottom: 32px; }
+@media (max-width: 900px) { .live-top { grid-template-columns: 1fr; justify-items: center; text-align: center; } }
+
+.orb {
+  --c: var(--st-idle);
+  --level: 0;
+  position: relative; width: 240px; height: 240px; border-radius: 50%;
+  display: grid; place-items: center;
+}
+.orb::before {
+  /* Halo grows with the microphone level. */
+  content: ""; position: absolute; inset: calc(28px - var(--level) * 28px); border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--c) 34%, transparent) 0%, transparent 70%);
+  transition: inset 0.12s linear;
+}
+.orb .core {
+  position: relative; width: 150px; height: 150px; border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--c) 55%, white), var(--c) 72%);
+  box-shadow: 0 0 0 10px color-mix(in srgb, var(--c) 12%, transparent);
+  transition: background 0.4s, box-shadow 0.4s;
+}
+.orb[data-state="thinking"] .core { animation: orb-pulse 1.2s ease-in-out infinite; }
+.orb[data-state="speaking"] .core { animation: orb-pulse 0.6s ease-in-out infinite alternate; }
+.orb[data-state="follow_up"] .core { animation: orb-pulse 2.4s ease-in-out infinite; }
+@keyframes orb-pulse { 50% { transform: scale(0.93); } }
+
+.state-copy h1 { color: var(--c, var(--ink)); }
+.state-copy p { color: var(--slate); margin-top: 8px; max-width: 46ch; }
+.state-copy .meta { margin-top: 18px; display: flex; gap: 18px; flex-wrap: wrap; font-size: var(--step--1); color: var(--slate); }
+@media (max-width: 900px) { .state-copy .meta { justify-content: center; } }
+
+.pipeline { display: flex; gap: 0; margin-top: 22px; flex-wrap: wrap; }
+.pipeline span {
+  font-size: var(--step--1); padding: 5px 12px; color: var(--slate);
+  border: 1px solid var(--line); margin-left: -1px; background: var(--surface);
+}
+.pipeline span:first-child { border-radius: 999px 0 0 999px; margin-left: 0; }
+.pipeline span:last-child { border-radius: 0 999px 999px 0; }
+.pipeline span[data-on="true"] { background: var(--c); color: #fff; border-color: var(--c); font-weight: 600; }
+
+.timeline { display: grid; gap: 14px; }
+.turn { border-left: 3px solid var(--line); padding: 2px 0 2px 16px; }
+.turn[data-current="true"] { border-color: var(--focus); }
+.turn h3 { font-size: var(--step-0); margin-bottom: 6px; }
+.turn ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
+.turn li { display: grid; grid-template-columns: 64px 1fr; gap: 10px; font-size: var(--step--1); }
+.turn li time { color: var(--slate); }
+.turn li[data-tone="bad"] { color: var(--bad); }
+.turn li[data-tone="quiet"] { color: var(--slate); }

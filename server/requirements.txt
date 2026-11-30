@@ -1,34 +1,39 @@
-# Maya AI Receptionist - Server Dependencies
-# Install with: pip install -r requirements.txt
+# Smart Assistant server (v2). Install with scripts/setup.sh (macOS/Linux) or
+# scripts/setup.ps1 (Windows); both also install openWakeWord and its models.
 
-# Web framework
-fastapi==0.111.0
-uvicorn[standard]==0.30.1
-
-# WebSocket support for the live streaming endpoint /ws/converse.
-# (uvicorn[standard] already pulls websockets in, but pinning it here
-# makes the dependency explicit so it isn't accidentally dropped.)
+# Web, device socket and GraphQL API
+fastapi>=0.111
+uvicorn[standard]>=0.30
 websockets>=12.0
-
-# Multipart parser — required by /ask_audio for WAV uploads.
+strawberry-graphql[fastapi]>=0.243
 python-multipart>=0.0.9
+httpx>=0.27
 
-# Async HTTP client (for Ollama API calls)
-httpx==0.27.0
-
-# Data validation
-pydantic>=2.10
-
-# Server-side speech-to-text. Clients upload WAVs to /ask_audio;
-# the server transcribes here in 1-2 s instead of 15-30 s on a Pi.
-faster-whisper>=1.0.0
-
-# Natural-sounding English TTS. CPU-only, faster than realtime.
-# Hindi text bypasses Kokoro and uses Piper (kept as fallback) instead.
-kokoro-onnx>=0.4.0
-# Used to resample Kokoro's 24 kHz output to the 22.05 kHz the
-# streaming pipeline announces to the Pi.
+# Audio and models
+numpy>=1.26
 scipy>=1.10
+onnxruntime>=1.17
+faster-whisper>=1.0.0      # speech recognition (and wake word verification)
+kokoro-onnx>=0.4.0         # English voice; Piper (binary) covers Hindi
+
+# openWakeWord is installed with --no-deps by the setup scripts (its
+# tflite-runtime dependency has no wheels for newer Pythons). These are the
+# runtime pieces it needs:
+tqdm>=4.0
+requests>=2.31
+scikit-learn>=1.3          # wake word training
+onnx>=1.15                 # exporting trained wake models
+
+# Knowledge uploads
+pypdf>=4.0
+python-docx>=1.1
+
+# Optional: better noise reduction backend ("rnnoise" in Settings)
+# pyrnnoise>=0.3
 
 # Shared personalization package (server/personalization) reads TOML profiles.
 tomli>=2.0; python_version < "3.11"
+
+# Tests
+pytest>=8.0
+pytest-asyncio>=0.23

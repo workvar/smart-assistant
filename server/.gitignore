@@ -41,3 +41,7 @@ config.ini
 # Voice model assets — too large for GitHub; fetched via pull scripts
 voices/
 .worktrees/
+
+# Runtime data: knowledge DB, wake samples, trained models, settings
+data/
+admin-ui/node_modules/

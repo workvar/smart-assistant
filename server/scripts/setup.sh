@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================
-# Maya AI Receptionist — one-shot server setup (Linux & macOS)
+# Smart Assistant, one-shot server setup (Linux & macOS)
 # ============================================================
 # Run from anywhere:
 #   bash scripts/setup.sh
@@ -42,7 +42,7 @@ OS="$(uname -s)"
 ARCH="$(uname -m)"
 
 echo "============================================"
-echo "  Maya AI Receptionist — Server Setup"
+echo "  Smart Assistant, Server Setup"
 echo "  $(date)  |  $OS/$ARCH"
 echo "============================================"
 
@@ -73,8 +73,10 @@ if [ "$SKIP_VENV" = 0 ]; then
     source venv/bin/activate
     pip install --upgrade pip wheel setuptools
     pip install -r requirements.txt
+    pip install --no-deps "openwakeword==0.6.0"
+    python -c "import openwakeword.utils as u; u.download_models()"
 else
-    step "[1/4] Python venv — SKIPPED"
+    step "[1/4] Python venv, SKIPPED"
 fi
 
 # ------------------------------------------------------------
@@ -85,13 +87,15 @@ if [ "$SKIP_PIPER" = 0 ]; then
     if command -v piper >/dev/null 2>&1; then
         echo "Piper already installed: $(command -v piper)"
     else
+        asset=""
         case "$OS" in
             Darwin)
-                if ! command -v brew >/dev/null 2>&1; then
-                    echo "ERROR: Homebrew required on macOS — install from https://brew.sh" >&2
-                    exit 1
-                fi
-                brew list piper-tts >/dev/null 2>&1 || brew install piper-tts
+                # Homebrew has no piper formula; use the upstream release build.
+                case "$ARCH" in
+                    arm64|aarch64) asset="piper_macos_aarch64.tar.gz" ;;
+                    x86_64)        asset="piper_macos_x64.tar.gz" ;;
+                    *) echo "ERROR: unsupported architecture '$ARCH'" >&2; exit 1 ;;
+                esac
                 ;;
             Linux)
                 case "$ARCH" in
@@ -100,26 +104,26 @@ if [ "$SKIP_PIPER" = 0 ]; then
                     armv7l)        asset="piper_linux_armv7l.tar.gz" ;;
                     *) echo "ERROR: unsupported architecture '$ARCH'" >&2; exit 1 ;;
                 esac
-                tmp="$(mktemp -d)"
-                echo "Downloading $asset ..."
-                curl -fL --progress-bar -o "$tmp/piper.tar.gz" \
-                    "https://github.com/rhasspy/piper/releases/latest/download/$asset"
-                sudo rm -rf /opt/piper
-                sudo mkdir -p /opt/piper
-                sudo tar -xzf "$tmp/piper.tar.gz" -C /opt/piper --strip-components=1
-                sudo ln -sf /opt/piper/piper /usr/local/bin/piper
-                rm -rf "$tmp"
                 ;;
             *)
-                echo "ERROR: unsupported OS '$OS' — use scripts/setup.ps1 on Windows." >&2
+                echo "ERROR: unsupported OS '$OS' - use scripts/setup.ps1 on Windows." >&2
                 exit 1
                 ;;
         esac
+        tmp="$(mktemp -d)"
+        echo "Downloading $asset ..."
+        curl -fL --progress-bar -o "$tmp/piper.tar.gz" \
+            "https://github.com/rhasspy/piper/releases/latest/download/$asset"
+        sudo rm -rf /opt/piper
+        sudo mkdir -p /opt/piper /usr/local/bin
+        sudo tar -xzf "$tmp/piper.tar.gz" -C /opt/piper --strip-components=1
+        sudo ln -sf /opt/piper/piper /usr/local/bin/piper
+        rm -rf "$tmp"
         command -v piper >/dev/null 2>&1 || { echo "ERROR: piper not on PATH after install" >&2; exit 1; }
         echo "Piper OK: $(command -v piper)"
     fi
 else
-    step "[2/4] Piper binary — SKIPPED"
+    step "[2/4] Piper binary, SKIPPED"
 fi
 
 # ------------------------------------------------------------
@@ -150,7 +154,7 @@ if [ "$SKIP_VOICES" = 0 ]; then
     fetch "$KOKORO/kokoro-v1.0.onnx"                 "voices/kokoro-v1.0.onnx"
     fetch "$KOKORO/voices-v1.0.bin"                  "voices/voices-v1.0.bin"
 else
-    step "[3/4] Voice models — SKIPPED"
+    step "[3/4] Voice models, SKIPPED"
 fi
 
 # ------------------------------------------------------------
@@ -170,7 +174,7 @@ if [ "$SKIP_OLLAMA" = 0 ]; then
         MODEL="${parsed:-$DEFAULT_MODEL}"
     fi
 
-    # RAG embedding model — defaults to nomic-embed-text, override via [RAG]
+    # RAG embedding model, defaults to nomic-embed-text, override via [RAG]
     # embed_model in config.ini.
     DEFAULT_EMBED="nomic-embed-text"
     EMBED_MODEL="$DEFAULT_EMBED"
@@ -190,7 +194,7 @@ if [ "$SKIP_OLLAMA" = 0 ]; then
         echo "Pulling Ollama embed model: $EMBED_MODEL"
         ollama pull "$EMBED_MODEL"
     else
-        echo "WARNING: ollama CLI not installed — skipping model pulls."
+        echo "WARNING: ollama CLI not installed, skipping model pulls."
         echo "         Install from https://ollama.com then run:"
         echo "           ollama pull $MODEL"
         echo "           ollama pull $EMBED_MODEL"
@@ -201,10 +205,10 @@ if [ "$SKIP_OLLAMA" = 0 ]; then
         curl -s http://localhost:11434/api/tags | python3 -c \
           "import sys, json; [print(' -', m['name']) for m in json.load(sys.stdin).get('models', [])]" 2>/dev/null || true
     else
-        echo "WARNING: Ollama not reachable on :11434 — start it before launching the server."
+        echo "WARNING: Ollama not reachable on :11434, start it before launching the server."
     fi
 else
-    step "[4/4] Ollama — SKIPPED"
+    step "[4/4] Ollama, SKIPPED"
 fi
 
 cat <<EOF
@@ -214,10 +218,21 @@ cat <<EOF
 
   Next steps:
     1. Edit config.ini       (Ollama host/port/model, voice paths)
-    2. Edit college_context.txt with your college info
+    2. Add knowledge and train the wake word at http://localhost:8000/admin/
     3. Start the server:
          ./scripts/run.sh
 
   Health check: http://localhost:8000/health
 ============================================
 EOF
+
+step "Admin UI"
+if command -v npm >/dev/null 2>&1; then
+    (cd admin-ui && npm install --no-audit --no-fund && npm run build)
+else
+    echo "WARNING: Node.js/npm not found; install Node 18+ and run: cd admin-ui && npm install && npm run build"
+fi
+[ -f config.ini ] || cp config.ini.example config.ini
+echo
+echo "Done. Start with ./scripts/run.sh, then open http://localhost:8000/admin/"
+

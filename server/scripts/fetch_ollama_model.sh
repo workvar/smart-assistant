@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================
-# Maya AI Receptionist — fetch Ollama models (Linux & macOS)
+# Smart Assistant, fetch Ollama models (Linux & macOS)
 # ============================================================
 # Pulls the chat + embedding models named in config.ini so the
 # server has everything it needs before first launch. Safe to re-run;
@@ -49,7 +49,7 @@ MODEL="${MODEL_OVERRIDE:-$(ini_get OLLAMA model "$DEFAULT_MODEL")}"
 EMBED_MODEL="$(ini_get RAG embed_model "$DEFAULT_EMBED")"
 
 echo "============================================"
-echo "  Maya AI — Ollama model fetch"
+echo "  Smart Assistant, Ollama model fetch"
 echo "  chat model : $MODEL"
 [ "$SKIP_EMBED" = 0 ] && echo "  embed model: $EMBED_MODEL"
 echo "============================================"
@@ -78,7 +78,7 @@ if curl -s --max-time 3 http://localhost:11434/api/tags > /dev/null 2>&1; then
     curl -s http://localhost:11434/api/tags | python3 -c \
         "import sys, json; [print(' -', m['name']) for m in json.load(sys.stdin).get('models', [])]" 2>/dev/null || true
 else
-    echo "WARNING: Ollama not reachable on :11434 — start it before launching the server." >&2
+    echo "WARNING: Ollama not reachable on :11434, start it before launching the server." >&2
 fi
 
 echo

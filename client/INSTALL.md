@@ -1,115 +1,62 @@
-# Maya AI Pi Client — From-Scratch Install
+# Installing the device client on a Raspberry Pi 4
 
-Target hardware: Raspberry Pi 4 / 5 with Pi OS Bookworm 64-bit.
-Assumes the Maya AI **server** is already running somewhere reachable on the network.
+The Pi is deliberately thin: it streams its microphone to the server, plays the
+audio it receives and shows the state on an LED strip. No speech models run
+here, so a Pi 4 stays cool and responsive.
 
-## 1. Flash and boot the Pi
+## Hardware
 
-1. Flash Raspberry Pi OS (64-bit, Bookworm) with the Raspberry Pi Imager.
-2. In Imager → settings, pre-configure: hostname, user, Wi-Fi, SSH on. Saves you a monitor/keyboard.
-3. Boot the Pi, SSH in.
-4. Update once:
-   ```bash
-   sudo apt update && sudo apt full-upgrade -y && sudo reboot
-   ```
+- Raspberry Pi 4 (2 GB is plenty) running Raspberry Pi OS Bookworm.
+- A USB microphone, or better, a USB speakerphone or mic array with built-in
+  echo cancellation (for example a conference speakerphone). Hardware echo
+  cancellation makes interrupting the assistant while it talks far more reliable.
+- A speaker on the 3.5 mm jack or USB.
+- Optional WS2812 LED strip: Data In to GPIO 10 (pin 19), 5 V to pin 2 or 4,
+  GND to pin 6. More than about 5 LEDs needs its own 5 V supply with a shared ground.
 
-## 2. Plug in audio hardware
-
-- USB mic (or ReSpeaker / I2S HAT) — required.
-- 3.5 mm or USB speaker — required.
-- WS281x RGB ring on SPI MOSI (GPIO 10) — optional; skip with `--skip-leds` later.
-
-After reboot, confirm the kernel sees the mic:
-```bash
-arecord -l
-```
-
-## 3. Clone the repo
+## Install
 
 ```bash
-cd ~
-git clone <your-repo-url> maya-ai
-cd maya-ai/client
+git clone <your repo> ~/smart-assistant
+cd ~/smart-assistant/client
+./scripts/setup-pi.sh            # installs, sets up SPI for LEDs, starts on boot
+nano config.ini                  # [SERVER] host = the server's LAN IP
+sudo systemctl restart smart-assistant-client
+journalctl -u smart-assistant-client -f     # watch the logs
 ```
 
-## 4. One-shot setup
+Only the `client/` folder is needed on the Pi.
+
+## Check the audio
 
 ```bash
-chmod +x scripts/setup-pi.sh
-./scripts/setup-pi.sh --skip-autostart
+./scripts/run.sh --list-devices   # pick indices for [AUDIO] if the defaults are wrong
+alsamixer                         # set the mic capture level so speech peaks around -12 dB
+./scripts/run.sh --led-test       # cycles every LED state
 ```
 
-`--skip-autostart` is important — you already manage `maya-client.service` by hand; the setup script won't touch systemd with this flag.
+Then open the admin UI on the server, go to **Live**, and talk: the level meter
+should move. Room noise around -60 dB and speech around -30 to -15 dB is ideal.
 
-What it does, in order:
-1. `install.sh` — apt deps (portaudio, espeak-ng, ffmpeg), creates `venv/`, installs Python packages, pulls openWakeWord + Whisper models.
-2. `setup_leds.sh` — enables SPI, installs `mpg123` and NeoPixel libs. Skip with `--skip-leds` if no LEDs.
-3. `prerender_voices.sh` — generates the fixed-phrase voice cache so first response isn't slow.
+## What the LEDs mean
 
-Run with `--yes` to accept all prompts non-interactively.
+| LED | State |
+|-----|-------|
+| Solid red | Not connected to the server (it retries on its own) |
+| Off | Waiting for the wake word |
+| Soft blue | Checking the wake word |
+| Solid blue | Listening |
+| Pulsing violet | Thinking |
+| Moving cyan | Speaking |
+| Slow blue breathing | Follow-up: speak without the wake word |
+| Amber | Recording a training sample (green or red flash after) |
 
-## 5. Configure
+## Troubleshooting
 
-```bash
-cp config.example.ini config.ini
-nano config.ini
-```
-
-Set at minimum:
-- `[SERVER] host` — IP of the Maya server box.
-- `[SERVER] port` — usually 8000.
-- `[AUDIO] input_device_index` — find it with `./scripts/run.sh --list-devices`.
-- `[LEDS] enabled` — `false` if you skipped LED setup.
-- `[WAKE_WORD] model` — comma-separated paths to the `.onnx` model(s) you'll train next.
-
-## 6. Train the wake word (on the Pi)
-
-The training script auto-detects the Pi and caps BLAS/ORT threads accordingly:
-
-```bash
-source venv/bin/activate
-python train_wake_word.py --phrase "Hello Maya" --output hello_maya.onnx
-```
-
-Output lands in the project root. Update `config.ini`'s `[WAKE_WORD] model =` to point at it. Re-test any time:
-```bash
-python train_wake_word.py --output hello_maya.onnx --test-only
-```
-
-## 7. First run (manual)
-
-```bash
-./scripts/run.sh
-```
-
-Say the wake phrase; you should see it pick up the trigger and forward audio to the server. Ctrl-C to stop.
-
-If something's off:
-- `./scripts/run.sh --list-devices` — wrong mic index.
-- `./scripts/run.sh --test-tts` — verify the speaker works.
-- `tail -F` the server logs to see what the Pi is sending.
-
-## 8. Enable auto-start
-
-You already have `maya-client.service` configured on this Pi. Just make sure it points at the new install paths:
-
-```bash
-sudo systemctl status maya-client
-sudo systemctl restart maya-client
-journalctl -u maya-client -f
-```
-
-If you ever need to edit the unit, the template in `client/maya-client.service` shows the expected `WorkingDirectory` / `ExecStart` shape — point `WorkingDirectory` at the cloned `client/` folder and `ExecStart` at `<that-folder>/venv/bin/python client.py --config config.ini`.
-
-## 9. Optional LED smoke test
-
-```bash
-./scripts/RGBtest.sh
-```
-
-## Common gotchas
-
-- **PowerShell setup script throws "Unexpected token"**: that's Windows-only; on the Pi you'll only ever run `.sh` versions.
-- **Piper voice not found**: re-run `./scripts/install.sh` — the voice download step is idempotent.
-- **`tflite-runtime` install fails on Pi 5 / Python 3.12+**: harmless. The installer falls back to ONNX runtime, which is what the training script uses anyway.
-- **No `/proc/device-tree/model`**: the platform check falls back to `/proc/cpuinfo`; if both are missing the script runs in "non-Pi" mode (no thread caps). Training still works, just unoptimized.
+- **Red LED forever:** check `[SERVER] host`, that the server is running, and
+  that port 8000 is open in the server's firewall (Windows Defender Firewall
+  asks on first run).
+- **Choppy audio or "audio frames lost" in the UI:** use wired Ethernet or a
+  5 GHz Wi-Fi network; the link needs about 0.3 Mbit/s each way.
+- **The assistant interrupts itself:** lower the speaker volume, move the mic away from
+  the speaker, or raise "Louder than echo by" under Settings, Interruptions.

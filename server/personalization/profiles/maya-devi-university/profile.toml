@@ -1,8 +1,8 @@
-# Maya, the receptionist for Maya Devi University.
+# Smart Assistant, the receptionist for Maya Devi University.
 # Everything not set here comes from server/personalization defaults.toml.
 
 [identity]
-assistant_name = "Maya"
+assistant_name = "Smart Assistant"
 organization_name = "Maya Devi University"
 organization_type = "college"
 topics = "Courses, admissions, fees, contact details, and more."
@@ -27,15 +27,16 @@ name = "John"
 aliases = ["Johnny", "Jon", "Joan"]
 
 [wake]
-phrases = ["Hello Maya", "Hi Maya"]
-model_file = "hello_maya.onnx"
+phrases = ["Hello Smart Assistant", "Hi Smart Assistant"]
+model_file = "hello_smart_assistant.onnx"
 
 [wake.confusables]
-maya = ["mara", "mayor", "my a", "maia", "mia", "maya's", "my"]
+smart = ["start", "smarts", "mart", "sport", "part"]
+assistant = ["assistance", "assistants", "a system", "insistent", "consistent"]
 john = ["joan", "jaun", "gone", "jon a", "shawn"]
 
 [asr]
-initial_prompt = """Maya Devi University. Tell me about the admissions. Tell me about the sports facilities, the library, the canteen, the hostel, the fees, the campus, the courses, the departments, the principal, the timetable. Where is the office? What are the timings? B Tech, M Tech, BCA, MBA."""
+initial_prompt = """Smart Assistant. Maya Devi University. Tell me about the admissions. Tell me about the sports facilities, the library, the canteen, the hostel, the fees, the campus, the courses, the departments, the principal, the timetable. Where is the office? What are the timings? B Tech, M Tech, BCA, MBA."""
 
 [phrases]
 unsupported_language = "Sorry, I only support Hindi and English. Please try again."

@@ -4,7 +4,7 @@
 
 .DESCRIPTION
     On CPU, gemma3:4b's prefill and Whisper's decode are the two largest
-    fixed costs in every Maya turn. Moving both onto a CUDA GPU typically
+    fixed costs in every assistant turn. Moving both onto a CUDA GPU typically
     cuts total response time by more than every software optimisation in
     this repo combined, so it is worth confirming first.
 
@@ -65,7 +65,7 @@ if ($smi) {
         Write-No "nvidia-smi present but returned an error: $_"
     }
 } else {
-    Write-No "nvidia-smi not on PATH — no NVIDIA driver, or drivers not installed."
+    Write-No "nvidia-smi not on PATH, no NVIDIA driver, or drivers not installed."
     if ($hasNvidia) {
         Write-Info "An NVIDIA card was detected above, so installing the driver"
         Write-Info "would likely be enough: https://www.nvidia.com/download/index.aspx"
@@ -82,8 +82,8 @@ if ($ollama) {
     try {
         & ollama ps 2>$null | ForEach-Object { Write-Host "           $_" }
         Write-Info "If PROCESSOR reads '100% CPU', the model is not on the GPU."
-        Write-Info "An empty list just means no model is currently resident —"
-        Write-Info "ask Maya something, then re-run this script."
+        Write-Info "An empty list just means no model is currently resident , "
+        Write-Info "ask the assistant something, then re-run this script."
     } catch {
         Write-No "Could not run 'ollama ps': $_"
     }
@@ -114,7 +114,7 @@ try {
     if ($line -match 'cuda_devices=(\d+)') {
         $n = [int]$Matches[1]
         if ($n -gt 0) {
-            Write-Ok "ctranslate2 sees $n CUDA device(s) — Whisper can run on GPU."
+            Write-Ok "ctranslate2 sees $n CUDA device(s), Whisper can run on GPU."
         } else {
             Write-No "ctranslate2 sees 0 CUDA devices."
             Write-Info "Usually means the CPU-only build is installed, or cuDNN is missing."
@@ -145,7 +145,7 @@ if ($hasNvidia -and $smi) {
     Write-Host "     Requires the CUDA build of ctranslate2 plus cuDNN 9." -ForegroundColor White
 } else {
     Write-Host ""
-    Write-Host "  No CUDA GPU available — this box is CPU-only." -ForegroundColor White
+    Write-Host "  No CUDA GPU available, this box is CPU-only." -ForegroundColor White
     Write-Host ""
     Write-Host "  Highest-value CPU changes:" -ForegroundColor White
     Write-Host "  1. Try a smaller LLM. gemma3:4b is the dominant cost per turn;" -ForegroundColor White

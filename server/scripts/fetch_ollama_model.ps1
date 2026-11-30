@@ -1,5 +1,5 @@
 # ============================================================
-# Maya AI Receptionist - fetch Ollama models (Windows)
+# Smart Assistant - fetch Ollama models (Windows)
 # ============================================================
 # Pulls the chat + embedding models named in config.ini so the
 # server has everything it needs before first launch. Safe to re-run;
@@ -37,7 +37,7 @@ if (-not $Model)      { $Model = Get-IniValue 'OLLAMA' 'model' $DefaultModel }
 if (-not $EmbedModel) { $EmbedModel = Get-IniValue 'RAG' 'embed_model' $DefaultEmbed }
 
 Write-Host "============================================"
-Write-Host "  Maya AI - Ollama model fetch"
+Write-Host "  Smart Assistant - Ollama model fetch"
 Write-Host "  chat model : $Model"
 if (-not $SkipEmbed) { Write-Host "  embed model: $EmbedModel" }
 Write-Host "============================================"
